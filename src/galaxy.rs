@@ -112,7 +112,7 @@ impl Harbour {
     }
 }
 
-/// Surface types, in the order `planet.wgsl` numbers them.
+/// Surface types, in the order `planet.wesl` numbers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum World {
     Temperate,
@@ -120,6 +120,23 @@ pub enum World {
     Ice,
     Ember,
     Giant,
+    Jungle,
+    Sulphur,
+    Basin,
+    Orchid,
+}
+
+impl World {
+    /// The first roll only says how warm a place is. What came of it is up to the seed.
+    fn grown(self, seed: u64) -> Self {
+        let pick = |from: [Self; 4]| from[(seed >> 13) as usize % 4];
+        match self {
+            Self::Temperate => pick([Self::Temperate, Self::Temperate, Self::Jungle, Self::Orchid]),
+            Self::Desert => pick([Self::Desert, Self::Desert, Self::Sulphur, Self::Basin]),
+            Self::Ice => pick([Self::Ice, Self::Ice, Self::Ice, Self::Basin]),
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -197,7 +214,7 @@ impl Galaxy {
                 }
             };
             let far = gap(at, [0.0; 3]);
-            systems.push(System {
+            let mut system = System {
                 name,
                 at,
                 trade: if home { Trade::Orchard } else { rng.pick(&Trade::ALL) },
@@ -206,7 +223,11 @@ impl Galaxy {
                 world: if home { World::Temperate } else { rng.pick(&[World::Temperate, World::Desert, World::Ice, World::Ember, World::Giant]) },
                 ringed: !home && rng.unit() < 0.35,
                 seed: rng.next(),
-            });
+            };
+            if !home {
+                system.world = system.world.grown(system.seed);
+            }
+            systems.push(system);
         }
         Self { systems }
     }
@@ -271,6 +292,15 @@ fn name(rng: &mut Rng) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_world_turns_up_and_home_stays_green() {
+        let galaxy = Galaxy::new(1984, 240);
+        assert_eq!(galaxy.systems[HOME].world, World::Temperate);
+        for kind in [World::Temperate, World::Desert, World::Ice, World::Ember, World::Giant, World::Jungle, World::Sulphur, World::Basin, World::Orchid] {
+            assert!(galaxy.systems.iter().any(|s| s.world == kind), "no {kind:?} in the Drift");
+        }
+    }
 
     #[test]
     fn every_kind_of_station_can_be_found() {

@@ -1,8 +1,8 @@
 //! Looking at the game without playing it. Off unless one of these is set:
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
-//!   APEX_VIEW=planet       what to look at: planet, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
+//!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would)
 //!   APEX_SYSTEM=12         which system to look at it in
@@ -27,13 +27,14 @@ use bevy::{
 };
 
 use crate::{
+    adrift::{Craft, Grain},
     flight::{self, Mind, Motion, Stick},
     play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Sparks, Target, Traffic, spawn_ship},
     duty::Check,
     folk::Side,
     galaxy::Harbour,
     work::{Job, Task},
-    scene::{Arrive, MainCamera, Models, Plated, Rock},
+    scene::{Arrive, MainCamera, Models, Plated},
     sky::Place,
     tutor::Tutor,
     ui::{Desk, Do, Front, Sheet, Tab},
@@ -141,7 +142,7 @@ pub fn pose(
     place: Option<Res<Place>>,
     models: Res<Models>,
     mut camera: Single<&mut Transform, With<MainCamera>>,
-    rocks: Query<(&Transform, &Rock), Without<MainCamera>>,
+    drift: Res<crate::scene::Drift>,
     mut commands: Commands,
     mut done: Local<bool>,
 ) {
@@ -159,12 +160,36 @@ pub fn pose(
             let from = place.planet + away * place.radius * 1.35;
             at = Transform::from_translation(from).looking_at(place.planet + side * place.radius * 0.7 + place.to_sun * place.radius * 0.75, Vec3::Y);
         }
+        "moon" => {
+            let Some((moon, radius)) = place.moons.first().copied() else { return };
+            let from = moon + (place.to_sun * 0.8 - side * 1.0 + Vec3::Y * 0.2).normalize() * radius * 3.4;
+            at = Transform::from_translation(from).looking_at(moon, Vec3::Y);
+        }
         "star" => at = at.looking_to(place.to_sun, Vec3::Y),
         "station" => at = Transform::from_translation(place.to_sun * 190.0 + Vec3::new(150.0, 90.0, -430.0)).looking_at(Vec3::new(0.0, 0.0, -20.0), Vec3::Y),
         "cradle" => at = Transform::from_xyz(24.0, 14.0, -330.0).looking_at(Vec3::new(0.0, 0.0, -100.0), Vec3::Y),
         "rocks" => {
-            let Some((rock, r)) = rocks.iter().max_by(|a, b| a.1.radius.total_cmp(&b.1.radius)) else { return };
-            at = Transform::from_translation(rock.translation + (place.to_sun + side * 1.3).normalize() * r.radius * 3.4).looking_at(rock.translation, Vec3::Y);
+            // The largest of what the field is made of.
+            let system = &drift.0.systems[dev.system.unwrap_or(crate::galaxy::HOME)];
+            let rocks = crate::adrift::rocks(system);
+            let Some(rock) = rocks.iter().filter(|r| r.grain == Grain::of(system)).max_by(|a, b| a.size.total_cmp(&b.size)) else { return };
+            at = Transform::from_translation(rock.at + (place.to_sun + side * 1.3).normalize() * rock.size * 3.2).looking_at(rock.at, Vec3::Y);
+        }
+        "cargo" => {
+            // One of everything, laid out like a stall.
+            let here = Vec3::new(0.0, 0.0, -3000.0);
+            let front = (place.to_sun + side * 0.6 + Vec3::Y * 0.4).normalize();
+            let across = front.cross(Vec3::Y).normalize();
+            let up = across.cross(front);
+            for (i, model) in models.cargo.iter().enumerate() {
+                let spot = here + across * ((i % 5) as f32 - 2.0) * -4.9 + up * (1.0 - (i / 5) as f32) * 4.3;
+                commands.spawn((Plated(1.6), WorldAssetRoot(model.clone()), Transform::from_translation(spot).looking_to(front * 0.75 - across * 0.55 - up * 0.42, up).with_scale(Vec3::splat(1.4))));
+            }
+            at = Transform::from_translation(here + front * 17.5).looking_at(here, up);
+        }
+        "wreck" => {
+            let Some(wreck) = crate::adrift::wreck(&drift.0.systems[dev.system.unwrap_or(crate::galaxy::HOME)]) else { return };
+            at = Transform::from_translation(wreck + (place.to_sun + side * 0.9 + Vec3::Y * 0.3).normalize() * 46.0).looking_at(wreck, Vec3::Y);
         }
         ship => {
             let (model, size) = match ship {
@@ -177,6 +202,10 @@ pub fn pose(
                 "reeds" => (&models.reeds, 10.0),
                 "coil" => (&models.coil, 9.0),
                 "shard" => (&models.shard, 9.0),
+                "relay" => (&models.crafts[&Craft::Relay], 13.5),
+                "eye" => (&models.crafts[&Craft::Eye], 12.0),
+                "needle" => (&models.crafts[&Craft::Needle], 19.0),
+                "ward" => (&models.crafts[&Craft::Ward], 17.0),
                 _ => (&models.saltwing, 11.0),
             };
             let here = Vec3::new(0.0, 0.0, -3000.0);
@@ -206,7 +235,7 @@ pub fn walk(
     mut commands: Commands,
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(Entity, &Transform, &Motion, &Side)>,
-    (drift, mut course, mut deeds, mut said): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>, MessageReader<Note>),
+    (drift, mut course, mut deeds, mut said, crates): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>, MessageReader<Note>, Query<&Transform, With<Pod>>),
 ) {
     let Some(view) = dev.view.clone().filter(|v| v.starts_with("ui-")) else { return };
     let now = time.elapsed_secs();
@@ -319,6 +348,15 @@ pub fn walk(
                 info!("tour: {} crates, {} credits, bound for {:?}", life.0.loaded(), life.0.credits, course.to);
                 out.write(Do::Launch);
             }
+            // Jumps to the nearest wreck and helps itself to what is left.
+            ("ui-wreck", 1) => {
+                let wreck = |i: &usize| crate::adrift::wreck(&drift.0.systems[*i]).is_some();
+                let (from, to) = (0..drift.0.systems.len()).find_map(|i| Some((i, drift.0.in_range(i, life.0.fuel).into_iter().find(wreck)?))).expect("there are wrecks");
+                life.0.system = from;
+                arrive.write(Arrive(from));
+                course.to = Some(to);
+                out.write(Do::Launch);
+            }
             ("ui-cockpit", 2) => hands.cockpit = true,
             ("ui-pause", 4) => { out.write(Do::Open(Sheet::Pause)); }
             ("ui-fight", 3) => {
@@ -368,6 +406,16 @@ pub fn walk(
         if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
             course.leap = Leap::Charging(0.0);
         }
+    }
+    if view == "ui-wreck" && let Ok((me, motion)) = player.single() {
+        let jumped = life.0.record.jumps > 0;
+        if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
+            course.leap = Leap::Charging(0.0);
+        }
+        let next = crates.iter().map(|t| t.translation).min_by(|a, b| a.distance(me.translation).total_cmp(&b.distance(me.translation)));
+        let turn = next.filter(|_| jumped).map_or(Vec3::ZERO, |at| flight::steer(me, motion.spin, at).0);
+        let throttle = next.map_or(1.0, |at| (at.distance(me.translation) / 900.0).clamp(0.12, 1.0));
+        hands.auto = Some(Stick { turn, throttle: if jumped { throttle } else { 1.0 }, boost: !jumped, ..default() });
     }
     // Keeps whoever was met in front of the camera.
     if view.starts_with("ui-meet-") && let Ok((me, motion)) = player.single() && let Some((_, at, ..)) = target.0.and_then(|t| ships.get(t).ok()) {

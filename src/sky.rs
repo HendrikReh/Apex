@@ -104,6 +104,8 @@ pub struct Place {
     pub to_sun: Vec3,
     pub planet: Vec3,
     pub radius: f32,
+    /// Where they are and how large.
+    pub moons: Vec<(Vec3, f32)>,
     pub nebula: Handle<Image>,
     entered: f32,
 }
@@ -158,32 +160,53 @@ pub fn spawn(
     // Pull extreme stars towards white, or red dwarfs would drown every other colour.
     let light = LinearRgba::WHITE.mix(&light, 0.7);
 
-    let (tint, thick) = match system.world {
-        Surface::Temperate => (Vec3::new(0.17, 0.41, 1.0), 0.20),
-        Surface::Desert => (Vec3::new(0.62, 0.50, 0.40), 0.12),
-        Surface::Ice => (Vec3::new(0.30, 0.55, 0.90), 0.12),
-        Surface::Ember => (Vec3::new(0.70, 0.32, 0.20), 0.16),
-        Surface::Giant => (Vec3::new(0.42, 0.52, 0.80), 0.14),
-    };
     let tilt = Quat::from_euler(EulerRot::XYZ, rng.range(0.15, 0.5), rng.range(0.0, 6.0), rng.range(-0.4, 0.4));
     let outer = if system.ringed { rng.range(2.0, 2.6) } else { 0.0 };
+    let seed = Vec4::new(rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), system.world as u8 as f32);
+    // The shader picks its colours by the same number.
+    let hue = (seed.x * 0.137).rem_euclid(1.0);
+    let (tint, thick) = match system.world {
+        Surface::Temperate => (Vec3::new(0.17, 0.41, 1.0), 0.20),
+        Surface::Desert => (Vec3::new(0.70, 0.46, 0.30).lerp(Vec3::new(0.60, 0.52, 0.42), hue), 0.13),
+        Surface::Ice => (Vec3::new(0.30, 0.55, 0.90), 0.12),
+        Surface::Ember => (Vec3::new(0.70, 0.32, 0.20), 0.16),
+        Surface::Giant => ([Vec3::new(0.52, 0.50, 0.62), Vec3::new(0.32, 0.52, 0.88), Vec3::new(0.80, 0.46, 0.26), Vec3::new(0.30, 0.58, 0.85), Vec3::new(0.52, 0.46, 0.92)][(hue * 5.0) as usize % 5], 0.14),
+        Surface::Jungle => (Vec3::new(0.20, 0.56, 0.74), 0.24),
+        Surface::Sulphur => (Vec3::new(0.85, 0.66, 0.26), 0.05),
+        Surface::Basin => (Vec3::ZERO, 0.0),
+        Surface::Orchid => (Vec3::new(0.60, 0.36, 0.92), 0.20),
+    };
     let globe = Globe {
         body: planet.extend(radius),
         sun: to_sun.extend(SUN),
         light: Vec4::new(light.red, light.green, light.blue, 0.0),
         air: tint.extend(thick),
-        seed: Vec4::new(rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), system.world as u8 as f32),
+        seed,
         ring: (tilt * Vec3::Y).extend(outer),
     };
     let ball = meshes.add(Sphere::new(1.0).mesh().uv(256, 128));
     let quiet = (Local, NotShadowCaster, NotShadowReceiver);
     let at = Transform::from_translation(planet);
     commands.spawn((quiet.clone(), Mesh3d(ball.clone()), MeshMaterial3d(grounds.add(Ground { globe })), at.with_scale(Vec3::splat(radius))));
-    commands.spawn((quiet.clone(), Mesh3d(ball.clone()), MeshMaterial3d(airs.add(Air { globe })), at.with_scale(Vec3::splat(radius * 1.06))));
+    if thick > 0.0 {
+        commands.spawn((quiet.clone(), Mesh3d(ball.clone()), MeshMaterial3d(airs.add(Air { globe })), at.with_scale(Vec3::splat(radius * 1.06))));
+    }
     if outer > 0.0 {
         let flat = Annulus::new(1.45, outer).mesh().resolution(256).build().rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
         let both = with_back(flat);
         commands.spawn((quiet.clone(), Mesh3d(meshes.add(both)), MeshMaterial3d(rings.add(Ring { globe })), at.with_scale(Vec3::splat(radius)).with_rotation(tilt)));
+    }
+
+    let moons = moons(system, planet, radius, outer);
+    for (i, moon) in moons.iter().enumerate() {
+        let globe = Globe {
+            body: moon.at.extend(moon.radius),
+            air: Vec4::ZERO,
+            seed: Vec4::new(seed.y + 17.0 * i as f32, seed.z, seed.x - 9.0 * i as f32, moon.world as u8 as f32),
+            ring: Vec4::Y,
+            ..globe
+        };
+        commands.spawn((quiet.clone(), Mesh3d(ball.clone()), MeshMaterial3d(grounds.add(Ground { globe })), Transform::from_translation(moon.at).with_scale(Vec3::splat(moon.radius))));
     }
 
     // Cooler stars are drawn larger, as giants tend to be.
@@ -221,7 +244,36 @@ pub fn spawn(
         bevy::light::CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 45.0, maximum_distance: 1800.0, ..default() }.build(),
         Transform::default().looking_to(-to_sun, Vec3::Y),
     ));
-    Place { to_sun, planet, radius, nebula, entered: now }
+    Place { to_sun, planet, radius, moons: moons.iter().map(|m| (m.at, m.radius)).collect(), nebula, entered: now }
+}
+
+struct Moon {
+    at: Vec3,
+    radius: f32,
+    world: Surface,
+}
+
+/// Beside the planet as seen from the station, outside its rings and well away from anything that flies.
+fn moons(system: &System, planet: Vec3, radius: f32, ring: f32) -> Vec<Moon> {
+    let mut rng = Rng::new(system.seed ^ 0x3007);
+    let giant = system.world == Surface::Giant;
+    let n = if giant { 2 + rng.below(2) } else if system.name == "Underlamp" { 1 } else { rng.below(3) };
+    let away = planet.normalize();
+    let across = away.cross(Vec3::Y).normalize();
+    let up = across.cross(away);
+    let first = rng.range(0.0, std::f32::consts::TAU);
+    (0..n)
+        .map(|i| {
+            // Spread around the planet, so that they never hide each other.
+            let turn = first + (i as f32 + rng.range(-0.25, 0.25)) * std::f32::consts::TAU / n as f32;
+            let out = if ring > 0.0 { ring + rng.range(0.15, 0.7) } else { rng.range(1.45, 2.2) };
+            Moon {
+                at: planet + (across * turn.cos() + up * turn.sin() * 0.75 - away * rng.range(-0.5, 0.5)).normalize() * out * radius,
+                radius: radius * if giant { rng.range(0.03, 0.08) } else { rng.range(0.07, 0.19) },
+                world: rng.pick(&[Surface::Basin, Surface::Basin, Surface::Basin, Surface::Ice, Surface::Sulphur]),
+            }
+        })
+        .collect()
 }
 
 /// Keeps a dome at a fixed offset from the camera.
@@ -319,6 +371,11 @@ fn nebula(seed: u64) -> Image {
     ];
     let (cool, warm) = rng.pick(&PAIRS);
     let strength = rng.range(0.10, 0.22);
+    // Now and then a star has died nearby, and its shell is still on the way out.
+    let shell = (rng.unit() < 0.22).then(|| {
+        let towards = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.5, 0.7), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
+        (towards, rng.range(0.24, 0.42))
+    });
     let texel = move |d: Vec3| {
         let q = d * 2.1 + offset;
         let warp = Vec3::new(fbm(q * 1.3, 4), fbm(q * 1.3 + 19.0, 4), fbm(q * 1.3 - 31.0, 4)) - 0.47;
@@ -328,7 +385,23 @@ fn nebula(seed: u64) -> Image {
         // Seen from inside, the Drift is a pale band around the sky.
         let band = (-(d.dot(axis) * 3.4).powi(2)).exp();
         let c = cool.lerp(warm, hue) * gas * gas * (0.35 + band) + Vec3::new(0.16, 0.145, 0.13) * band * 0.22;
-        c * (1.0 - dust * 0.85) * strength + Vec3::splat(0.0006)
+        let ember = shell.map_or(Vec3::ZERO, |(towards, wide)| {
+            let far = d.dot(towards).clamp(-1.0, 1.0).acos() / wide;
+            if far > 1.6 {
+                return Vec3::ZERO;
+            }
+            let r = far + (fbm(d * 6.0 + offset, 5) - 0.48) * 0.42;
+            // Threads run where slow noise crosses its middle, and only in some places.
+            let thread = |at: Vec3, sharp: f32| (1.0 - (fbm(at, 5) - 0.47).abs() * sharp).max(0.0).powi(3);
+            let some = ((fbm(d * 5.0 - offset, 4) - 0.36) * 4.5).clamp(0.0, 1.0);
+            let threads = thread(d * 8.0 + warp * 5.0 + offset, 16.0) + thread(d * 17.0 - warp * 7.0, 13.0) * 0.6;
+            let rim = (-((r - 0.90) / 0.10).powi(2)).exp();
+            let inside = ((1.0 - r) * 3.0).clamp(0.0, 1.0);
+            // Cold oxygen outside, hot hydrogen in threads across it.
+            (Vec3::new(0.09, 0.24, 0.58) * (rim * (0.5 + some) + inside * 0.10) + Vec3::new(0.30, 0.13, 0.46) * inside * 0.22 * (0.4 + some))
+                + Vec3::new(0.95, 0.25, 0.12).lerp(Vec3::new(0.82, 0.58, 0.24), hue) * threads * some * (rim * 0.8 + inside * 0.55)
+        });
+        c * (1.0 - dust * 0.85) * strength + ember * 0.16 + Vec3::splat(0.0006)
     };
     let mut data = vec![0u8; FACE * FACE * 4 * 6];
     std::thread::scope(|s| {
@@ -364,6 +437,17 @@ mod tests {
     fn unpack(b: [u8; 4]) -> Vec3 {
         let v = u32::from_le_bytes(b);
         Vec3::new((v & 511) as f32, (v >> 9 & 511) as f32, (v >> 18 & 511) as f32) * 2f32.powi((v >> 27) as i32 - 24)
+    }
+
+    #[test]
+    fn moons_keep_clear_of_the_station_and_the_planet() {
+        for system in &crate::galaxy::Galaxy::new(1984, crate::career::SYSTEMS).systems {
+            let (planet, radius, ring) = (Vec3::new(30_000.0, -9_000.0, 38_000.0), 20_000.0, if system.ringed { 2.6 } else { 0.0 });
+            for moon in moons(system, planet, radius, ring) {
+                assert!(moon.at.length() > moon.radius + 10_000.0, "{}: a moon hangs over the station", system.name);
+                assert!(moon.at.distance(planet) > radius * 1.05 + moon.radius, "{}: a moon touches the planet", system.name);
+            }
+        }
     }
 
     #[test]

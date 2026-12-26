@@ -79,13 +79,16 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `src/flight.rs`, `src/play.rs` | How ships move, aim and think; combat, docking and jumps |
 | `src/tutor.rs` | The ten lessons |
 | `src/solid.rs` | What a ship can bump into at a station |
-| `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Station and rocks; star, planet and nebula; fire, shields and the jump tunnel |
+| `src/adrift.rs` | Where rocks, satellites and wrecks lie, and what is left in a wreck |
+| `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
 | `src/ui.rs`, `src/about.rs` | Every screen and dialog |
 | `src/sound.rs` | Effects placed in space, and music that follows the danger |
 | `src/dev.rs` | Test pictures, films and automatic flights |
-| `assets/shaders/` | Planets, sky, star, hulls and explosions |
-| `tools/build_models.py`, `tools/stations.py`, `tools/build_audio.py` | Ships and other models; stations; sounds and music |
+| `assets/shaders/` | Planets, sky, star, hulls, rocks and explosions |
+| `tools/build_models.py`, `tools/stations.py` | Ships and the build itself; stations |
+| `tools/cargo.py`, `tools/orbit.py` | One container for each kind of good; satellites, wrecks and rocks |
+| `tools/build_audio.py` | Sounds and music |
 | `tools/pages.sh` | Takes the pictures and the film for the project page (needs ffmpeg and ImageMagick) |
 | `AGENTS.md` | Rules and facts for coding agents. `CLAUDE.md` only imports it |
 | `pages/` | Project page and help. GitHub publishes it after a push to `main` that changes it |
@@ -114,7 +117,7 @@ APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
 ```
 
 `APEX_VIEW=ui-learn` goes through all ten lessons, `ui-tour` buys, launches, jumps, docks and sells, and `ui-board`,
-`ui-escort`, `ui-bounty` and `ui-rob` play out a boarding, an escort, a bounty and a robbery. All options are
+`ui-escort`, `ui-bounty`, `ui-rob` and `ui-wreck` play out a boarding, an escort, a bounty, a robbery and a salvage. All options are
 listed at the top of `src/dev.rs`. These runs never touch your saved career.
 
 ## Licence

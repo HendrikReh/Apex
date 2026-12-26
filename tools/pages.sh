@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Takes every picture and film on the project page from the game itself, into pages/assets.
-# Runs the release build without a window. Takes about four minutes.
+# Runs the release build without a window. Takes about five minutes.
 set -e
 cd "$(dirname "$0")/.."
 [[ $1 == --encode ]] || cargo build --release
@@ -18,7 +18,8 @@ pic() { # picture in shots, name on the page, width, crop
 }
 
 if [[ $1 != --encode ]]; then
-  tools/shoot.sh 4 planet planet:6 planet:1 planet:20 planet:24 star:0 dusk rocks station
+  tools/shoot.sh 4 planet planet:19 planet:85 planet:6 planet:75 planet:24 planet:93 planet:1 planet:57 planet:49 moon:43 dusk station
+  tools/shoot.sh 4 cargo relay eye ward wreck:22 rocks:70 rocks:21 rocks:4 rocks:3
   tools/shoot.sh 4 saltwing burr drayman lantern snare moth rampart shard
   tools/shoot.sh 4 station:42 station:1 station:3 station:33 station:7 station:2 cradle:7
   tools/shoot.sh 6 ui-title ui-market ui-chart ui-lesson ui-jobs
@@ -31,8 +32,11 @@ fi
 
 for ship in saltwing burr drayman lantern snare moth rampart; do pic $ship-4 $ship 900 1230x820+0+0; done
 pic shard-4 unknown 900 1230x820+0+0
-pic planet-4 world-temperate 800; pic planet-6-4 world-desert 800; pic planet-1-4 world-ember 800; pic planet-20-4 world-giant 800
-pic planet-24-4 world-ice 800; pic dusk-4 world-dusk 800; pic rocks-4 world-rocks 800; pic star-0-4 world-star 800
+pic planet-4 world-temperate 800; pic planet-6-4 world-desert 800; pic planet-1-4 world-ember 800; pic planet-57-4 world-giant 800
+pic planet-24-4 world-ice 800; pic planet-19-4 world-jungle 800; pic planet-85-4 world-violet 800; pic planet-75-4 world-sulphur 800
+pic planet-93-4 world-cratered 800; pic planet-49-4 world-ringed 800; pic moon-43-4 world-moon 800; pic dusk-4 world-dusk 800
+pic relay-4 drift-relay 800 1600x900+0+0; pic eye-4 drift-telescope 800 1600x900+0+0; pic ward-4 drift-ward 800 1600x900+0+0; pic wreck-22-4 drift-wreck 800 1600x900+0+0
+pic rocks-70-4 drift-metal 800; pic rocks-21-4 drift-ice 800; pic rocks-4-4 drift-rubble 800; pic rocks-3-4 drift-pumice 800; pic cargo-4 cargo 1440 1500x844+0+0
 pic station-4 station-spindle 800; pic station-42-4 station-grist 800; pic station-1-4 station-trellis 800; pic station-3-4 station-bellows 800
 pic station-33-4 station-carafe 800; pic station-7-4 station-orrery 800; pic station-2-4 station-leanto 800; pic cradle-7-4 station-lane 800
 pic ui-market-6 market 1440; pic ui-chart-6 chart 1440; pic ui-lesson-6 lesson 1440; pic ui-fight-4.5 fight 1440

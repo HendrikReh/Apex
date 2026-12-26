@@ -21,8 +21,17 @@ Saved careers from 0.1.0 still load.
 - **Unknown contacts.** They answer no hail. What you find out by watching them goes into a new log.
 - **Six new stations.** Quarries, orchards, foundries, cisterns, archives and outposts each have their own. The Spindle
   remains where a place is well guarded. Ships now bump into the real shape of a station.
-- Test views that play out boardings, escorts, bounties, robberies and meetings by themselves. They are listed at the top
-  of `src/dev.rs`.
+- **Cargo you can recognise.** Every kind of good drifts in a container of its own, so you can tell what is inside before you
+  pick it up.
+- **Satellites and wrecks.** Relays, telescopes, probes and listening posts line the way in. Lawless systems have broken
+  freighters, and some still have cargo.
+- **More kinds of rocks.** Fields of metal, ice, rubble, pumice and old cratered stone, depending on what the system lives
+  from, with small stones around the large ones.
+- **More kinds of planets.** Jungle, sulphur, cratered and violet worlds, five colourings of gas giants with rows of storms,
+  whirls in the clouds, and moons. In some skies hangs the shell of a dead star.
+- Ships that blow up leave pieces behind.
+- Test views that play out boardings, escorts, bounties, robberies, salvage and meetings by themselves. They are listed at
+  the top of `src/dev.rs`.
 
 ### Changed
 
@@ -37,6 +46,7 @@ Saved careers from 0.1.0 still load.
 
 ### Fixed
 
+- Rocks no longer drift where ships come out of a jump or in the way to the station.
 - A test view that opened a window (`APEX_VIEW` without `APEX_SHOTS`) started a new career and saved it over yours.
 
 ## [0.1.0] - 2026-12-26

@@ -1,6 +1,7 @@
 //! Apex: an original open-ended space trading and combat game.
 
 mod about;
+mod adrift;
 mod career;
 mod dev;
 mod duty;

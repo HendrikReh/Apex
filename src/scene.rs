@@ -19,8 +19,10 @@ use bevy::{
 };
 
 use crate::{
+    adrift::{self, Craft, Grain},
     flight::LANE,
-    galaxy::{Rng, Harbour, System},
+    galaxy::{Harbour, System},
+    market::GOODS,
     sky::{self, Local, Place},
 };
 
@@ -58,13 +60,23 @@ pub struct Models {
     pub shard: Handle<WorldAsset>,
     stations: HashMap<Harbour, Handle<WorldAsset>>,
     pub buoy: Handle<WorldAsset>,
-    pub creel: Handle<WorldAsset>,
-    rocks: Vec<Handle<Mesh>>,
-    stone: Handle<Stone>,
+    /// One container for each of the `GOODS`.
+    pub cargo: Vec<Handle<WorldAsset>>,
+    /// Meshes and stone for each kind of rock.
+    rocks: HashMap<Grain, (Vec<Handle<Mesh>>, Handle<Stone>)>,
+    pebbles: [Handle<Mesh>; 2],
+    pub crafts: HashMap<Craft, Handle<WorldAsset>>,
+    /// Pieces of ships.
+    pub scrap: [Handle<WorldAsset>; 4],
 }
+
+/// What each of the `GOODS` travels in. A pilot can tell what is drifting there before picking it up.
+const CASES: [&str; GOODS.len()] =
+    ["frost", "larder", "vat", "bales", "skip", "plates", "cask", "crate", "medic", "barrels", "vitrine", "blank", "drums", "longcase", "berth"];
 
 pub fn load_models(mut commands: Commands, server: Res<AssetServer>, mut stones: ResMut<Assets<Stone>>) {
     let scene = |name: &str| server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}.glb")));
+    let mesh = |name: &str| server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("models/{name}.glb")));
     commands.insert_resource(Models {
         saltwing: scene("saltwing"),
         burr: scene("burr"),
@@ -78,13 +90,25 @@ pub fn load_models(mut commands: Commands, server: Res<AssetServer>, mut stones:
         shard: scene("shard"),
         stations: Harbour::ALL.into_iter().map(|h| (h, scene(h.file()))).collect(),
         buoy: scene("buoy"),
-        creel: scene("creel"),
-        rocks: (0..4).map(|i| server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("models/rock_{i}.glb")))).collect(),
-        stone: stones.add(Stone {
-            base: StandardMaterial { base_color: Color::srgb(0.42, 0.39, 0.36), perceptual_roughness: 0.94, ..default() },
-            extension: Grit::default(),
-        }),
+        cargo: CASES.map(scene).into(),
+        rocks: Grain::ALL.map(|g| (g, (g.files().iter().map(|f| mesh(f)).collect(), stones.add(stone(g))))).into(),
+        pebbles: ["pebble_0", "pebble_1"].map(mesh),
+        crafts: Craft::ALL.map(|c| (c, scene(c.file()))).into(),
+        scrap: ["scrap_0", "scrap_1", "scrap_2", "scrap_3"].map(scene),
     });
+}
+
+/// Colour and finish of each kind of rock. The numbers after the ice flag are the kinds `stone.wesl` knows.
+fn stone(grain: Grain) -> Stone {
+    let (base_color, metallic, perceptual_roughness, settings) = match grain {
+        Grain::Grit => (Color::srgb(0.42, 0.39, 0.36), 0.0, 0.94, Vec4::ZERO),
+        Grain::Cratered => (Color::srgb(0.45, 0.445, 0.44), 0.0, 0.92, Vec4::ZERO),
+        Grain::Iron => (Color::srgb(0.40, 0.375, 0.37), 0.85, 0.42, Vec4::new(0.0, 0.0, 1.0, 0.0)),
+        Grain::Pumice => (Color::srgb(0.50, 0.45, 0.385), 0.0, 0.96, Vec4::new(0.0, 0.0, 2.0, 0.0)),
+        Grain::Rubble => (Color::srgb(0.41, 0.35, 0.29), 0.0, 0.95, Vec4::ZERO),
+        Grain::Crystal => (Color::srgb(0.60, 0.74, 0.82), 0.0, 0.24, Vec4::new(0.0, 1.0, 3.0, 0.0)),
+    };
+    Stone { base: StandardMaterial { base_color, metallic, perceptual_roughness, ..default() }, extension: Grit { settings } }
 }
 
 /// Adds seams, grime and wear on top of the standard material.
@@ -126,7 +150,7 @@ pub fn plate_hulls(
     plain: Res<Assets<StandardMaterial>>,
     mut hulls: ResMut<Assets<Hull>>,
     mut made: Cached<HashMap<(String, u32), Handle<Hull>>>,
-    (mut stones, mut cut): (ResMut<Assets<Stone>>, Cached<HashMap<String, Handle<Stone>>>),
+    (mut stones, mut cut): (ResMut<Assets<Stone>>, Cached<HashMap<(String, bool), Handle<Stone>>>),
     mut commands: Commands,
 ) {
     let Ok(Plated(size)) = plated.get(ready.entity) else { return };
@@ -137,11 +161,15 @@ pub fn plate_hulls(
             n if n.starts_with("glow") || n == "glass" => continue,
             // No shipyard ever put a seam in these.
             n if n.starts_with("alien") || n.starts_with("leaf") || n == "soil" => continue,
+            n if n.starts_with("cloth") || n.starts_with("foil") || n == "canvas" || n == "oak" => continue,
             // What a station holds on to is as rough as the rocks outside.
             n @ ("rock" | "ore" | "ice") => {
-                let stone = cut.entry(n.into()).or_insert_with(|| {
+                let small = *size < 3.0;
+                let stone = cut.entry((n.into(), small)).or_insert_with(|| {
                     let base = plain.get(&material.0).cloned().unwrap_or_default();
-                    let (radius, ice) = if n == "ice" { (34.0, 1.0) } else { (85.0, 0.0) };
+                    let ice = if n == "ice" { 1.0 } else { 0.0 };
+                    // A lump in a tub is not a mountain in a cradle.
+                    let radius = if small { 1.0 } else { 85.0 - 51.0 * ice };
                     stones.add(Stone { base, extension: Grit { settings: Vec4::new(radius, ice, 0.0, 0.0) } })
                 });
                 commands.entity(part).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(stone.clone()));
@@ -183,8 +211,8 @@ pub fn light_from_nebula(place: Option<Res<Place>>, camera: Query<Entity, With<M
     }
 }
 
-/// Station, lane and rocks. The same system always looks the same.
-pub fn furnish(commands: &mut Commands, system: &System, models: &Models) {
+/// Station, lane, rocks, satellites and wrecks. The same system always looks the same.
+pub fn furnish(commands: &mut Commands, system: &System, models: &Models, to_sun: Vec3) {
     commands.spawn((Local, Station, Plated(7.0), WorldAssetRoot(models.stations[&system.harbour()].clone()), Transform::from_translation(STATION)));
     for i in 0..8 {
         for side in [-1.0, 1.0] {
@@ -193,23 +221,31 @@ pub fn furnish(commands: &mut Commands, system: &System, models: &Models) {
             commands.spawn((Local, WorldAssetRoot(models.buoy.clone()), Transform::from_translation(at).with_scale(Vec3::splat(2.0))));
         }
     }
-    let mut rng = Rng::new(system.seed ^ 0xA57E);
-    let heading = rng.range(0.0, std::f32::consts::TAU);
-    let middle = Vec3::new(heading.cos(), rng.range(-0.15, 0.15), heading.sin()) * rng.range(3200.0, 4600.0);
-    let along = middle.cross(Vec3::Y).normalize();
-    for _ in 0..rng.below(120) + 130 {
-        let t = rng.range(-1.0, 1.0);
-        let scatter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.5, 0.5), rng.range(-1.0, 1.0)) * 620.0;
-        let at = middle + along * t * 3400.0 - middle.normalize() * t * t * 900.0 + scatter;
-        let radius = 4.0 + 70.0 * rng.unit().powi(4) + 9.0 * rng.unit();
-        let turn = Quat::from_euler(EulerRot::XYZ, rng.range(0.0, 6.3), rng.range(0.0, 6.3), rng.range(0.0, 6.3));
-        let spin = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * 1.6 / radius.sqrt() * 0.12;
+    for lump in adrift::rocks(system) {
+        let (shapes, stone) = &models.rocks[&lump.grain];
+        commands
+            .spawn((
+                Local,
+                Rock { radius: lump.radius() * 1.05, spin: lump.spin },
+                Mesh3d(shapes[lump.shape].clone()),
+                MeshMaterial3d(stone.clone()),
+                Transform { translation: lump.at, rotation: lump.turn, scale: Vec3::splat(lump.size) },
+            ))
+            .with_children(|rock| {
+                for (i, (at, size)) in lump.crumbs.iter().enumerate() {
+                    let turn = Quat::from_scaled_axis(*at * 7.0);
+                    rock.spawn((Mesh3d(models.pebbles[i % 2].clone()), MeshMaterial3d(stone.clone()), Transform { translation: *at, rotation: turn, scale: Vec3::splat(size / lump.size) }));
+                }
+            });
+    }
+    for relic in adrift::relics(system, to_sun) {
+        let craft = relic.craft;
         commands.spawn((
             Local,
-            Rock { radius: radius * 1.05, spin },
-            Mesh3d(models.rocks[rng.below(4)].clone()),
-            MeshMaterial3d(models.stone.clone()),
-            Transform { translation: at, rotation: turn, scale: Vec3::splat(radius) },
+            Rock { radius: craft.radius() * craft.scale(), spin: relic.spin },
+            Plated(if craft.wreck() { 2.6 } else { 1.7 }),
+            WorldAssetRoot(models.crafts[&craft].clone()),
+            Transform { translation: relic.at, rotation: relic.turn, scale: Vec3::splat(craft.scale()) },
         ));
     }
 }
@@ -248,7 +284,7 @@ pub fn arrive(
     let place = sky::spawn(
         &mut commands, system, time.elapsed_secs(), &mut images, &mut meshes, &mut grounds, &mut airs, &mut rings, &mut stars, &mut backdrops,
     );
-    furnish(&mut commands, system, &models);
+    furnish(&mut commands, system, &models, place.to_sun);
     commands.insert_resource(place);
 }
 

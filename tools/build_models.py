@@ -20,7 +20,10 @@ from mathutils import Euler, Matrix, Vector, noise
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import cargo  # noqa: E402
+import orbit  # noqa: E402
 import stations  # noqa: E402
+
 OUT = os.path.join(ROOT, "assets", "models")
 TAU = math.tau
 
@@ -45,6 +48,22 @@ MATERIALS = {
     "navy": ((0.045, 0.075, 0.12), 0.10, 0.48, None, 0),
     "verdigris": ((0.09, 0.22, 0.19), 0.35, 0.55, None, 0),
     "soot": ((0.035, 0.034, 0.038), 0.10, 0.72, None, 0),
+    # Cargo and satellites.
+    "olive": ((0.115, 0.125, 0.060), 0.05, 0.60, None, 0),
+    "olive_dark": ((0.050, 0.056, 0.030), 0.05, 0.70, None, 0),
+    "moss": ((0.075, 0.150, 0.085), 0.0, 0.48, None, 0),
+    "ochre": ((0.42, 0.235, 0.055), 0.15, 0.52, None, 0),
+    "teal": ((0.025, 0.26, 0.24), 0.0, 0.42, None, 0),
+    "violet": ((0.105, 0.075, 0.150), 0.25, 0.45, None, 0),
+    "canvas": ((0.33, 0.275, 0.185), 0.0, 0.92, None, 0),
+    "cloth_red": ((0.36, 0.060, 0.045), 0.0, 0.88, None, 0),
+    "cloth_blue": ((0.050, 0.120, 0.225), 0.0, 0.88, None, 0),
+    "oak": ((0.120, 0.066, 0.034), 0.0, 0.82, None, 0),
+    "foil": ((0.88, 0.56, 0.16), 0.55, 0.30, None, 0),
+    "foil_silver": ((0.74, 0.76, 0.79), 0.60, 0.26, None, 0),
+    "glow_salt": ((0.02, 0.02, 0.02), 0.0, 0.5, (0.35, 1.0, 0.55), 14),
+    "glow_memory": ((0.05, 0.09, 0.12), 0.0, 0.08, (0.40, 0.80, 1.0), 2.4),
+    "glow_dust": ((0.02, 0.02, 0.02), 0.0, 0.5, (0.85, 0.35, 0.9), 10),
     # Nobody in the Drift made these, so they get no seams and no rust (see plate_hulls in scene.rs).
     "alien_pearl": ((0.72, 0.74, 0.82), 0.55, 0.16, None, 0),
     "alien_shell": ((0.055, 0.10, 0.075), 0.25, 0.30, None, 0),
@@ -923,7 +942,7 @@ def spindle():
     return b.finish()
 
 
-def station(name, make, seed):
+def build(name, make, seed):
     b = Builder(name, seed)
     make(b)
     return b.finish()
@@ -937,20 +956,6 @@ def buoy():
     for k in range(3):
         t = TAU * k / 3
         b.tube((0.6 * math.cos(t), 0, 0.6 * math.sin(t)), (1.6 * math.cos(t), 0, 1.6 * math.sin(t)), 0.07, "copper", n=8)
-    return b.finish()
-
-
-def creel():
-    """Jettisoned cargo pod: a ribbed drum in a wire basket."""
-    b = Builder("creel", 9)
-    b.lathe([(0.0, -0.9), (0.55, -0.9), (0.72, -0.7), (0.72, 0.7), (0.55, 0.9), (0.0, 0.9)], "stripe", n=10, bevel=0.03)
-    for k in range(5):
-        t = TAU * k / 5
-        c, s = math.cos(t), math.sin(t)
-        b.tube((c * 0.86, -1.05, s * 0.86), (c * 0.86, 1.05, s * 0.86), 0.045, "machinery", n=6)
-    for y in (-1.0, 0.0, 1.0):
-        b.lathe([(0.80, y - 0.05), (0.92, y - 0.05), (0.92, y + 0.05), (0.80, y + 0.05)], "copper", n=48)
-    b.ball((0, 0.98, 0), 0.16, "glow_amber", 2)
     return b.finish()
 
 
@@ -1016,8 +1021,9 @@ def preview(obj, directory):
 MODELS = {
     "saltwing": saltwing, "burr": burr, "drayman": drayman, "lantern": lantern,
     "snare": snare, "moth": moth, "rampart": rampart, "reeds": reeds, "coil": coil, "shard": shard,
-    "spindle": spindle, "buoy": buoy, "creel": creel,
-    **{name: (lambda name=name, make=make, seed=seed: station(name, make, seed)) for name, (make, seed) in stations.ALL.items()},
+    "spindle": spindle, "buoy": buoy,
+    **{name: (lambda name=name, make=make, seed=seed: build(name, make, seed)) for name, (make, seed) in stations.ALL.items()},
+    **{name: (lambda name=name, make=make, seed=seed: build(name, make, seed)) for name, (make, seed) in {**cargo.ALL, **orbit.ALL}.items()},
     **{f"rock_{i}": (lambda i=i: asteroid(i)) for i in range(4)},
 }
 

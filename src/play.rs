@@ -3,13 +3,14 @@
 use bevy::{gltf::GltfMaterialName, input::mouse::AccumulatedMouseMotion, prelude::*};
 
 use crate::{
+    adrift::{self, ARRIVAL},
     effects::{Ball, Blast, Flame, explode, lathe, ripple},
     career::{Career, Fitting, Refusal},
     duty::{self, Check, Down, Errand, Quarry, Ward},
     flight::{self, BURR, Berth, COIL, DRAYMAN, Foe, Handling, LANE, LANTERN, MOTH, Mind, Motion, RAMPART, REEDS, SALTWING, SHARD, SNARE, Stick},
     folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
     galaxy::Rng,
-    market::{CAPTIVES, GOODS, ICE, LAWLESS},
+    market::{CAPTIVES, GOODS, ICE, LAWLESS, UNSTAMPED},
     scene::{Arrive, Drift, FOV, MainCamera, Models, Plated, Rock, STATION},
     settings::Settings,
     solid,
@@ -266,7 +267,7 @@ impl Plugin for PlayPlugin {
                 Update,
                 (
                     (player_input, visitors, pilots, fly, bump, guns, shots, tend_ships, reap).chain(),
-                    (pods, (traffic, duty::muster_up, duty::toughen, duty::convoy, duty::settle).chain(), (duty::patrol, jettison, deals, duty::rob).chain(), study, berthing, leap, chase_camera).chain(),
+                    ((pods, scraps), (traffic, duty::muster_up, duty::toughen, duty::convoy, duty::settle).chain(), (duty::patrol, jettison, deals, duty::rob).chain(), study, berthing, leap, chase_camera).chain(),
                 )
                     .chain()
                     .run_if(in_state(Screen::Flight)),
@@ -415,7 +416,7 @@ fn fresh_traffic(life: &Career, drift: &Drift, calm: bool) -> Traffic {
     Traffic { raid_in: rng.range(9.0, 24.0), hauler_in: rng.range(1.0, 5.0), rng, calm, hunter_in, smuggler_in, muster_in, visitor_in, wanted: life.outlaw() && system.order > 0.45, kin: life.outlaw(), ..default() }
 }
 
-fn clear_flight(mut commands: Commands, gone: Query<Entity, Or<(With<Ship>, With<Shot>, With<Pod>)>>) {
+fn clear_flight(mut commands: Commands, gone: Query<Entity, Or<(With<Ship>, With<Shot>, With<Pod>, With<Scrap>)>>) {
     for e in &gone {
         commands.entity(e).despawn();
     }
@@ -831,6 +832,38 @@ fn reap(
             (0..n).map(|_| duty::loot(side, &mut traffic.rng)).collect()
         };
         crates(&mut commands, &models, &mut traffic.rng, at.translation, motion.velocity * 0.08, &goods);
+        // Whatever the visitors fly, it does not leave girders behind.
+        for i in 0..if side.visitor().is_some() { 0 } else { 8 + ship.radius as usize / 2 } {
+            let rng = &mut traffic.rng;
+            let out = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
+            commands.spawn((
+                InSystem,
+                Scrap(rng.range(25.0, 50.0)),
+                Motion { velocity: motion.velocity * 0.3 + out * rng.range(2.0, 15.0), spin: out.cross(Vec3::Y) * rng.range(0.3, 1.8) },
+                Plated(1.2),
+                WorldAssetRoot(models.scrap[i % 4].clone()),
+                Transform { translation: at.translation + out * ship.radius * 0.5, rotation: Quat::from_scaled_axis(out * 5.0), scale: Vec3::splat(rng.range(0.8, 1.9) * (ship.radius / 6.0).clamp(0.9, 1.8)) },
+            ));
+        }
+    }
+}
+
+/// A piece of a ship, for as long as anyone cares to look.
+#[derive(Component)]
+pub struct Scrap(f32);
+
+fn scraps(time: Res<Time>, mut commands: Commands, mut pieces: Query<(Entity, &mut Transform, &Motion, &mut Scrap)>) {
+    let dt = time.delta_secs();
+    for (e, mut at, motion, mut scrap) in &mut pieces {
+        scrap.0 -= dt;
+        at.translation += motion.velocity * dt;
+        at.rotate(Quat::from_scaled_axis(motion.spin * dt));
+        if scrap.0 < 1.5 {
+            at.scale *= (-2.0 * dt).exp();
+        }
+        if scrap.0 <= 0.0 {
+            commands.entity(e).despawn();
+        }
     }
 }
 
@@ -842,7 +875,8 @@ pub fn crates(commands: &mut Commands, models: &Models, rng: &mut Rng, at: Vec3,
             InSystem,
             Pod(*good),
             Motion { velocity: velocity + kick, spin: kick * 0.08 },
-            WorldAssetRoot(models.creel.clone()),
+            Plated(1.6),
+            WorldAssetRoot(models.cargo[*good].clone()),
             Transform::from_translation(at + kick * 0.6).with_scale(Vec3::splat(1.4)),
         ));
     }
@@ -858,7 +892,8 @@ fn jettison(mut commands: Commands, models: Res<Models>, mut state: ResMut<Traff
             Pod(good),
             Shunned,
             Motion { velocity: motion.velocity * 0.6 + me.back() * 35.0 + me.rotation * kick, spin: kick * 0.1 },
-            WorldAssetRoot(models.creel.clone()),
+            Plated(1.6),
+            WorldAssetRoot(models.cargo[good].clone()),
             Transform::from_translation(me.translation + me.back() * 12.0 + me.rotation * kick * 0.3).with_scale(Vec3::splat(1.4)),
         ));
     }
@@ -894,7 +929,11 @@ fn pods(
         if gap.length() < 9.0 {
             match life.0.scoop(pod.0) {
                 Ok(()) => {
-                    note(&mut notes, if pod.0 == CAPTIVES { "That was no crate. Someone is alive in there. A station with wardens will take them home.".into() } else { format!("Scooped a crate of {}.", GOODS[pod.0].name.to_lowercase()) });
+                    note(&mut notes, match pod.0 {
+                        CAPTIVES => "That was no crate. Someone is alive in there. A station with wardens will take them home.".into(),
+                        UNSTAMPED => "Scooped an unstamped crate.".into(),
+                        good => format!("Scooped a crate of {}.", GOODS[good].name.to_lowercase()),
+                    });
                     cues.write(Cue::Scoop);
                     deeds.write(Deed::Scooped);
                     commands.entity(e).despawn();
@@ -1233,6 +1272,7 @@ fn leap(
     mut target: ResMut<Target>,
     mut player: Query<(&mut Transform, &mut Motion), With<Player>>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<MainCamera>, Without<Player>)>,
+    (mut commands, models): (Commands, Res<Models>),
     mut arrivals: MessageWriter<Arrive>,
     mut cues: MessageWriter<Cue>,
     mut notes: MessageWriter<Note>,
@@ -1263,7 +1303,7 @@ fn leap(
             // The old system is swapped for the new one while the tunnel hides it.
             if t < JUMP_TUNNEL * 0.5 && t + dt >= JUMP_TUNNEL * 0.5 {
                 arrivals.write(Arrive(life.0.system));
-                let from = STATION + Vec3::new(500.0, 260.0, -4200.0);
+                let from = STATION + ARRIVAL;
                 *at = Transform::from_translation(from).looking_at(STATION + LANE, Vec3::Y);
                 motion.velocity = at.forward() * SALTWING.speed;
                 motion.spin = Vec3::ZERO;
@@ -1278,6 +1318,11 @@ fn leap(
             *state = fresh_traffic(&life.0, &drift, state.calm);
             let s = &drift.0.systems[life.0.system];
             note(&mut notes, format!("{}. {}, {}.", s.name, s.trade.label(), s.order_label().to_lowercase()));
+            if let Some((wreck, n)) = adrift::salvage(s, &mut state.rng) {
+                let goods: Vec<_> = (0..n).map(|_| duty::loot(Side::Hauler, &mut state.rng)).collect();
+                crates(&mut commands, &models, &mut state.rng, wreck, Vec3::ZERO, &goods);
+                note(&mut notes, "A wreck on the way in. Not all of its cargo is gone.");
+            }
             cues.write(Cue::Arrive);
             deeds.write(Deed::Jumped);
         }

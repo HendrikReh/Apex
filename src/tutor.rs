@@ -25,7 +25,7 @@ pub const LESSONS: [Lesson; 10] = [
     lesson("Boost", "Hold the boost for a moment. It gets you out of most kinds of trouble.", "Shift"),
     lesson("Drift", "Cut the flight assist at speed and turn. You keep sliding the way you were going.", "Hold Space while turning"),
     lesson("Shoot the drone", "A practice drone is ahead. Target it, then put the crosshair on the small ring that leads it.", "T target, left mouse button or Return to fire"),
-    lesson("Pick up the crate", "Wrecks leave cargo behind. Fly close to the orange crate and the scoop will draw it in.", "Crates show as small diamonds"),
+    lesson("Pick up the crate", "Wrecks leave cargo behind. Fly close to one and the scoop will draw it in. The shape tells you what is inside.", "Crates show as small diamonds"),
     lesson("Plot a course", "Open the chart, pick a system inside the circle and set the course.", "M"),
     lesson("Jump", "Get clear of the station, then charge the drive. It takes a few seconds.", "J"),
     lesson("Berth", "Fly down the lane of green lamps, nose towards the station, slower than 45. Drift into the cradle and it will clamp on.", "Aim for the open arms"),
