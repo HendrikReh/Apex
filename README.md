@@ -1,0 +1,119 @@
+# Apex
+
+**[Project page](https://hendrikreh.github.io/Apex/)** · **[Controls and help](https://hendrikreh.github.io/Apex/help.html)**
+
+An open-ended space trading and combat game for Apple silicon Macs, written in Rust with [Bevy](https://bevy.org) 0.20.
+
+You start with a lopsided little hauler, 600 credits and room for sixteen crates. Buy low, jump, sell high, and keep the
+raiders off your back. The Sallow Drift has 240 star systems, and every new career draws a new one. Your name climbs from
+Unlisted to Apex, and from the top you may retire.
+
+[![A Saltwing chases a raider past the green lamps of an approach lane](pages/assets/fight.webp)](https://hendrikreh.github.io/Apex/)
+
+| Market | Star chart |
+| --- | --- |
+| ![Prices and stock of twelve goods at the station Underlamp](pages/assets/market.webp) | ![Map of the systems around Underlamp with a course in two jumps](pages/assets/chart.webp) |
+| **First flight** | **Station** |
+| ![The first of ten flying lessons: turn the ship](pages/assets/lesson.webp) | ![A Spindle station in front of a blue planet](pages/assets/flight.webp) |
+
+Every model comes from a Blender script, and every sound and piece of music is synthesized. Planets, clouds, rings and
+nebulae are worked out on the graphics chip while you fly. The game plays offline, has no account and sends nothing.
+
+## Install
+
+There is no ready-made download. You need a Mac with Apple silicon, Apple’s command line tools (`xcode-select --install`)
+and Rust 1.97.1 or newer from [rustup.rs](https://rustup.rs). Blender is only needed to change the models or sounds.
+
+```bash
+git clone https://github.com/HendrikReh/Apex.git
+cd Apex
+./tools/package.sh
+open dist/Apex.app
+```
+
+The first build compiles the Bevy engine and takes several minutes. Move `dist/Apex.app` to your applications if you want
+to keep it. The app is signed for the Mac that built it, not notarized by Apple.
+
+Developed and tested on macOS 27.3 with an M4 Pro.
+
+## Play
+
+Choose “First flight” to begin. Its ten short lessons take you from turning the ship to selling your first crate, and the
+career you start there is yours to keep.
+
+| Input | Does |
+| --- | --- |
+| Mouse or arrow keys | Turn |
+| A, D | Roll |
+| W, S, X | Throttle up, down, stop |
+| Q, E, R, F | Slide sideways, up and down |
+| Shift | Boost |
+| Space | Drift: the ship keeps sliding while you turn |
+| Left mouse button or Return | Fire |
+| T or right mouse button | Target |
+| M, J | Star chart, jump |
+| B | Berthing pilot, if you have hired one |
+| V | Cockpit view |
+| Esc | Pause |
+| Cmd and comma | Settings |
+
+Settings has the resolution, with the sizes of Apple displays from 14 to 32 inches and of 34 and 38 inch ultrawides, full
+screen, separate volumes for effects and music, mouse speed and direction, and three levels of difficulty. When the Mac
+cannot keep up, the game draws the 3D picture with fewer pixels, while text stays sharp. You can turn that off.
+
+The game saves each time you berth or trade, in `~/Library/Application Support/Apex`.
+
+## Change things
+
+| Path | What |
+| --- | --- |
+| `src/galaxy.rs`, `src/market.rs` | The star systems, their names and economies; goods and prices |
+| `src/career.rs` | Purse, hold, ranks, upgrades and the save file |
+| `src/flight.rs`, `src/play.rs` | How ships move, aim and think; combat, docking and jumps |
+| `src/tutor.rs` | The ten lessons |
+| `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Station and rocks; star, planet and nebula; fire, shields and the jump tunnel |
+| `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
+| `src/ui.rs`, `src/about.rs` | Every screen and dialog |
+| `src/sound.rs` | Effects placed in space, and music that follows the danger |
+| `src/dev.rs` | Test pictures, films and automatic flights |
+| `assets/shaders/` | Planets, sky, star, hulls and explosions |
+| `tools/build_models.py`, `tools/build_audio.py` | Models; sounds and music |
+| `tools/pages.sh` | Takes the pictures and the film for the project page (needs ffmpeg and ImageMagick) |
+| `pages/` | Project page and help. GitHub publishes it after a push to `main` that changes it |
+
+`cargo run --release` starts the game from the source. The scripts for models and audio run inside Blender 5.3:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/build_models.py
+```
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/build_audio.py
+```
+
+## Test
+
+```bash
+cargo test
+```
+
+The game can also look at itself without opening a window. This saves a picture of a fight after four and a half seconds to
+`shots/`:
+
+```bash
+APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
+```
+
+`APEX_VIEW=ui-learn` goes through all ten lessons, and `ui-tour` buys, launches, jumps, docks and sells. All options are
+listed at the top of `src/dev.rs`. These runs never touch your saved career.
+
+## Licence
+
+© 2026 Hendrik Reh. The source is public, and the game is free for noncommercial use under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md). You may play it, read it, change it and share it, with or without your
+changes, as long as nobody makes money with it. Pass the licence and its "Required Notice" line on with every copy. This
+covers everything in this repository: code, models, pictures, sounds, music and texts.
+
+Bevy and the other libraries the build downloads have their own licences. The files `AGENTS.md` and `CLAUDE.md` and the
+folders `.agents`, `.beads`, `.codex` and `.cursor` come from the issue tracker
+[Beads](https://github.com/gastownhall/beads) and are under its MIT licence.
