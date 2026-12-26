@@ -46,6 +46,7 @@ Saved careers from 0.1.0 still load.
 
 ### Fixed
 
+- Below 20 pictures a second, ships moved slower than everything else around them.
 - Rocks no longer drift where ships come out of a jump or in the way to the station.
 - A test view that opened a window (`APEX_VIEW` without `APEX_SHOTS`) started a new career and saved it over yours.
 

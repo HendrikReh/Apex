@@ -560,7 +560,7 @@ fn fly(time: Res<Time>, course: Res<Course>, mut ships: Query<(&mut Transform, &
         return;
     }
     for (mut at, mut motion, stick, hull, _) in &mut ships {
-        flight::step(&mut at, &mut motion, stick, hull, time.delta_secs().min(0.05));
+        flight::advance(&mut at, &mut motion, stick, hull, time.delta_secs());
     }
 }
 

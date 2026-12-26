@@ -70,6 +70,14 @@ pub fn step(at: &mut Transform, motion: &mut Motion, stick: &Stick, hull: &Handl
     at.translation += motion.velocity * dt;
 }
 
+/// Moves a ship by the time since the last picture. After a long wait it takes several steps, or the turns would get corners.
+pub fn advance(at: &mut Transform, motion: &mut Motion, stick: &Stick, hull: &Handling, dt: f32) {
+    let steps = (dt / 0.05).ceil().max(1.0);
+    for _ in 0..steps as u32 {
+        step(at, motion, stick, hull, dt / steps);
+    }
+}
+
 /// Where to aim so a shot at `shot` metres per second meets the target. `None` if it can outrun the shot.
 pub fn lead(from: Vec3, target: Vec3, velocity: Vec3, shot: f32) -> Option<Vec3> {
     let gap = target - from;
@@ -220,6 +228,22 @@ mod tests {
             step(&mut at, &mut motion, &stick, &SALTWING, dt);
         }
         (at, motion)
+    }
+
+    #[test]
+    fn few_pictures_a_second_do_not_slow_a_ship_down() {
+        let stick = Stick { throttle: 1.0, turn: Vec3::new(0.0, 0.3, 0.0), ..default() };
+        let run = |dt: f32| {
+            let (mut at, mut motion) = (Transform::default(), Motion::default());
+            for _ in 0..(4.0 / dt).round() as u32 {
+                advance(&mut at, &mut motion, &stick, &SALTWING, dt);
+            }
+            at.translation
+        };
+        let smooth = run(1.0 / 60.0);
+        for dt in [0.05, 0.1, 0.25] {
+            assert!(run(dt).distance(smooth) < smooth.length() * 0.05, "{dt}: {} against {smooth}", run(dt));
+        }
     }
 
     #[test]
