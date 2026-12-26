@@ -18,18 +18,25 @@ pic() { # picture in shots, name on the page, width, crop
 }
 
 if [[ $1 != --encode ]]; then
-  tools/shoot.sh 4 planet planet:6 planet:1 planet:20 planet:24 planet:5 dusk rocks saltwing burr drayman lantern station
-  tools/shoot.sh 6 ui-title ui-market ui-chart ui-lesson
+  tools/shoot.sh 4 planet planet:6 planet:1 planet:20 planet:24 star:0 dusk rocks station
+  tools/shoot.sh 4 saltwing burr drayman lantern snare moth rampart shard
+  tools/shoot.sh 4 station:42 station:1 station:3 station:33 station:7 station:2 cradle:7
+  tools/shoot.sh 6 ui-title ui-market ui-chart ui-lesson ui-jobs
+  tools/shoot.sh 15 ui-board:54
   tools/shoot.sh 4.5 ui-fight
   film ui-title 2,7 title
   film ui-tour 1.5,14 tour
   film ui-fight 1.8,8 fight
 fi
 
-for ship in saltwing burr drayman lantern; do pic $ship-4 $ship 900 1230x820+0+0; done
+for ship in saltwing burr drayman lantern snare moth rampart; do pic $ship-4 $ship 900 1230x820+0+0; done
+pic shard-4 unknown 900 1230x820+0+0
 pic planet-4 world-temperate 800; pic planet-6-4 world-desert 800; pic planet-1-4 world-ember 800; pic planet-20-4 world-giant 800
-pic planet-24-4 world-ice 800; pic dusk-4 world-dusk 800; pic rocks-4 world-rocks 800; pic station-4 world-station 800
+pic planet-24-4 world-ice 800; pic dusk-4 world-dusk 800; pic rocks-4 world-rocks 800; pic star-0-4 world-star 800
+pic station-4 station-spindle 800; pic station-42-4 station-grist 800; pic station-1-4 station-trellis 800; pic station-3-4 station-bellows 800
+pic station-33-4 station-carafe 800; pic station-7-4 station-orrery 800; pic station-2-4 station-leanto 800; pic cradle-7-4 station-lane 800
 pic ui-market-6 market 1440; pic ui-chart-6 chart 1440; pic ui-lesson-6 lesson 1440; pic ui-fight-4.5 fight 1440
+pic ui-jobs-6 jobs 1440; pic ui-board-54-15 boarding 1440
 
 # The station, a fight, a jump. The last clip fades into the first, so the film can loop.
 ffmpeg -y -v error -framerate 30 -start_number 0 -i shots/film-title/%05d.png -framerate 30 -start_number 24 -i shots/film-fight/%05d.png -framerate 30 -start_number 205 -i shots/film-tour/%05d.png -framerate 30 -start_number 105 -i shots/film-title/%05d.png -filter_complex "

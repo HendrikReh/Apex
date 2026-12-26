@@ -8,16 +8,25 @@ pub struct Good {
     base: f32,
     /// Usual stock at a station that neither makes nor lacks it.
     usual: f32,
-    pub illicit: bool,
+    /// What the wardens charge for a crate of it. Nothing for honest cargo.
+    pub fine: i64,
+    /// Nobody sells it openly where there is more order than this.
+    shy: f32,
     /// Per trade, in `Trade::ALL` order: below 0 is made here, above 0 is wanted here.
     pull: [i8; 6],
 }
 
 const fn good(name: &'static str, base: f32, usual: f32, pull: [i8; 6]) -> Good {
-    Good { name, base, usual, illicit: false, pull }
+    Good { name, base, usual, fine: 0, shy: 2.0, pull }
 }
 
-pub const GOODS: [Good; 12] = [
+impl Good {
+    pub fn illicit(&self) -> bool {
+        self.fine > 0
+    }
+}
+
+pub const GOODS: [Good; 15] = [
     //                                      Qua Orc Fou Cis Arc Out
     good("Cistern ice", 14.0, 60.0, [1, 1, 1, -2, 0, 1]),
     good("Kelp flour", 22.0, 55.0, [2, -2, 1, 0, 1, 1]),
@@ -30,8 +39,22 @@ pub const GOODS: [Good; 12] = [
     good("Field medicine", 290.0, 16.0, [1, 0, 1, 1, -1, 2]),
     good("Ship's brandy", 340.0, 14.0, [1, -1, 0, -1, 2, 1]),
     good("Memory glass", 620.0, 9.0, [0, 1, 1, 0, -2, 0]),
-    Good { name: "Unstamped crates", base: 780.0, usual: 6.0, illicit: true, pull: [0, 1, 1, 0, 2, -2] },
+    Good { name: "Unstamped crates", base: 780.0, usual: 6.0, fine: 350, shy: 0.75, pull: [0, 1, 1, 0, 2, -2] },
+    // New goods go to the end: saved careers list their hold in this order.
+    Good { name: "Hushdust", base: 430.0, usual: 9.0, fine: 450, shy: 0.55, pull: [1, -2, 1, -1, 2, 0] },
+    Good { name: "Stolen lances", base: 1_050.0, usual: 5.0, fine: 800, shy: 0.55, pull: [1, 1, -2, 0, -1, 2] },
+    Good { name: "Captives", base: 1_500.0, usual: 4.0, fine: 2_000, shy: LAWLESS, pull: [2, 0, 1, 0, 0, -1] },
 ];
+
+pub const ICE: usize = 0;
+pub const GLASS: usize = 10;
+pub const UNSTAMPED: usize = 11;
+pub const HUSHDUST: usize = 12;
+pub const LANCES: usize = 13;
+/// People. The only cargo that can be set free, and the only one that no decent station will take money for.
+pub const CAPTIVES: usize = 14;
+/// Below this order there are no wardens, and nobody to report anything to.
+pub const LAWLESS: f32 = 0.2;
 
 /// The station keeps this share of every sale.
 const CUT: f32 = 0.05;
@@ -55,8 +78,16 @@ pub struct Counter<'a> {
 }
 
 impl Counter<'_> {
+    /// Whether anyone here buys it. A back door can be found everywhere, except for people.
+    pub fn takes(&self, good: usize) -> bool {
+        good != CAPTIVES || self.system.order < LAWLESS
+    }
+
     fn normal(&self, good: usize) -> f32 {
         let g = &GOODS[good];
+        if self.system.order >= g.shy {
+            return 0.0;
+        }
         let pull = g.pull[self.system.trade as usize] as f32;
         let mut rng = Rng::new(self.system.seed ^ (good as u64) << 32 ^ (self.day / 3.0) as u64);
         (g.usual * (1.0 - pull * 0.42) * rng.range(0.75, 1.25)).round().max(0.0)
@@ -77,7 +108,9 @@ impl Counter<'_> {
         let pull = g.pull[self.system.trade as usize] as f32;
         let mut rng = Rng::new(self.system.seed.rotate_left(17) ^ good as u64 ^ ((self.day / 3.0) as u64) << 40);
         let glut = (stock as f32 / g.usual.max(1.0)).min(4.0);
-        g.base * (1.0 + pull * 0.19) * rng.range(0.90, 1.10) * (1.24 - 0.24 * glut).max(0.35)
+        // The better a place is watched, the more its back doors pay.
+        let risk = if g.illicit() { 0.85 + 0.55 * self.system.order } else { 1.0 };
+        g.base * risk * (1.0 + pull * 0.19) * rng.range(0.90, 1.10) * (1.24 - 0.24 * glut).max(0.35)
     }
 
     /// What one unit costs you now.
@@ -138,11 +171,37 @@ mod tests {
             let mut best = 0.0f32;
             for to in g.in_range(0, 7.0) {
                 let there = Counter { system: &g.systems[to], index: to, day: 1.0 };
-                for k in (0..GOODS.len()).filter(|&k| !GOODS[k].illicit && home.stock(k, &[]) > 0) {
+                for k in (0..GOODS.len()).filter(|&k| !GOODS[k].illicit() && home.stock(k, &[]) > 0) {
                     best = best.max(there.bid(k, &[]) as f32 / home.ask(k, &[]) as f32);
                 }
             }
             assert!(best > 1.10, "seed {seed}: best margin near home is {best}");
+        }
+    }
+
+    #[test]
+    fn contraband_is_bought_in_the_dark_and_pays_in_the_light() {
+        let g = Galaxy::new(1984, 240);
+        let counters: Vec<_> = g.systems.iter().enumerate().map(|(index, system)| Counter { system, index, day: 0.0 }).collect();
+        for k in (0..GOODS.len()).filter(|k| GOODS[*k].illicit()) {
+            let (mut dark, mut light) = (vec![], vec![]);
+            for c in &counters {
+                if c.system.order >= 0.75 {
+                    assert_eq!(c.stock(k, &[]), 0, "{} openly at {}", GOODS[k].name, c.system.name);
+                    if c.takes(k) {
+                        light.push(c.bid(k, &[]));
+                    }
+                } else if c.stock(k, &[]) > 0 {
+                    dark.push(c.ask(k, &[]));
+                }
+            }
+            assert!(!dark.is_empty(), "nobody sells {}", GOODS[k].name);
+            if k == CAPTIVES {
+                assert!(light.is_empty(), "somebody orderly buys people");
+            } else {
+                let mean = |v: &[i64]| v.iter().sum::<i64>() / v.len() as i64;
+                assert!(mean(&light) > mean(&dark), "{}: {} against {}", GOODS[k].name, mean(&light), mean(&dark));
+            }
         }
     }
 

@@ -1,11 +1,12 @@
 //! Looking at the game without playing it. Off unless one of these is set:
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
-//!   APEX_VIEW=planet       what to look at: planet, dusk, star, station, cradle, saltwing, burr, drayman, lantern, rocks
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-chart, ui-lost, ui-retired,
+//!   APEX_VIEW=planet       what to look at: planet, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would)
 //!   APEX_SYSTEM=12         which system to look at it in
+//!                          (for ui-tour the kind of station to visit, 0 to 6; for ui-come the kind of visitor, 0 to 2)
 //!
 //!   APEX_FILM=6,12         save every frame between these seconds to shots/film/, at 30 a second, without the interface
 //!
@@ -27,8 +28,12 @@ use bevy::{
 
 use crate::{
     flight::{self, Mind, Motion, Stick},
-    play::{Course, Deed, Hands, Leap, Life, Player, Pod, Screen, Side, Sparks, Target, spawn_ship},
-    scene::{MainCamera, Models, Plated, Rock},
+    play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Sparks, Target, Traffic, spawn_ship},
+    duty::Check,
+    folk::Side,
+    galaxy::Harbour,
+    work::{Job, Task},
+    scene::{Arrive, MainCamera, Models, Plated, Rock},
     sky::Place,
     tutor::Tutor,
     ui::{Desk, Do, Front, Sheet, Tab},
@@ -166,6 +171,12 @@ pub fn pose(
                 "burr" => (&models.burr, 9.0),
                 "drayman" => (&models.drayman, 27.0),
                 "lantern" => (&models.lantern, 11.0),
+                "snare" => (&models.snare, 12.0),
+                "moth" => (&models.moth, 12.0),
+                "rampart" => (&models.rampart, 16.0),
+                "reeds" => (&models.reeds, 10.0),
+                "coil" => (&models.coil, 9.0),
+                "shard" => (&models.shard, 9.0),
                 _ => (&models.saltwing, 11.0),
             };
             let here = Vec3::new(0.0, 0.0, -3000.0);
@@ -189,13 +200,13 @@ pub fn walk(
     mut front: ResMut<Front>,
     mut next: ResMut<NextState<Screen>>,
     mut hands: ResMut<Hands>,
-    mut target: ResMut<Target>,
+    (mut target, mut traffic, mut arrive): (ResMut<Target>, ResMut<Traffic>, MessageWriter<Arrive>),
     models: Res<Models>,
     fx: Res<Sparks>,
     mut commands: Commands,
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(Entity, &Transform, &Motion, &Side)>,
-    (drift, mut course, mut deeds): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>),
+    (drift, mut course, mut deeds, mut said): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>, MessageReader<Note>),
 ) {
     let Some(view) = dev.view.clone().filter(|v| v.starts_with("ui-")) else { return };
     let now = time.elapsed_secs();
@@ -204,6 +215,13 @@ pub fn walk(
     let step = dev.step;
     if due(step) {
         dev.step += 1;
+        // Test runs can start their career anywhere.
+        if step == 1 && view != "ui-tour" && let Some(system) = dev.system {
+            // For `ui-come` it is the kind of visitor to look for.
+            let place = if view == "ui-come" { (0..drift.0.systems.len()).find(|i| crate::folk::haunt(&drift.0, *i) == Some(system)).unwrap_or(0) } else { system };
+            life.0.system = place;
+            arrive.write(Arrive(place));
+        }
         match (view.as_str(), step) {
             ("ui-about", 0) => { out.write(Do::Open(Sheet::About)); }
             ("ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty", 0) => {
@@ -233,6 +251,61 @@ pub fn walk(
                 next.set(Screen::Over);
             }
             ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit", 1) => { out.write(Do::Launch); }
+            // Everyone at once, by the real way in. APEX_SYSTEM is the kind of visitor: 0, 1 or 2.
+            ("ui-come", 1) => {
+                life.0.price = 900;
+                out.write(Do::Launch);
+            }
+            ("ui-come", 3) => traffic.hurry(),
+            ("ui-jobs", 1) => { out.write(Do::Desk(Desk::Jobs)); }
+            ("ui-jobs", 2) => { out.write(Do::Take(life.0.offers(&drift.0)[0].id)); }
+            // A patrol finds this on board. `ui-flee` runs from it instead.
+            ("ui-board" | "ui-flee" | "ui-bribe" | "ui-dump", 1) => {
+                (life.0.hold[crate::market::HUSHDUST], life.0.hold[crate::market::CAPTIVES], life.0.credits) = (3, 1, 5_000);
+                out.write(Do::Launch);
+            }
+            ("ui-board" | "ui-flee" | "ui-bribe" | "ui-dump", 2) => traffic.nosy = true,
+            ("ui-escort" | "ui-bounty" | "ui-rob", 1) => {
+                let near = drift.0.in_range(life.0.system, life.0.fuel)[0];
+                let task = match view.as_str() {
+                    "ui-escort" => Task::Escort { to: near, left: 3, of: 3 },
+                    "ui-bounty" => Task::Hunt { name: "Old Finch".into(), system: life.0.system },
+                    _ => Task::Sink { system: life.0.system, left: 1, of: 1 },
+                };
+                life.0.jobs = vec![Job { id: 7, task, pay: 900, by: 20.0 }];
+                course.to = Some(near);
+                out.write(Do::Launch);
+            }
+            ("ui-log", 1) => {
+                life.0.known = [3, 1, 2];
+                life.0.price = 475;
+                out.write(Do::Desk(Desk::Log));
+            }
+            // Meets one of the others: ui-meet-hunter, -smuggler, -muster, -reeds, -coil, -shard.
+            (v, 1) if v.starts_with("ui-meet-") => {
+                life.0.credits = 5_000;
+                if v == "ui-meet-coil" {
+                    out.write(Do::Buy(crate::market::ICE, 2));
+                }
+                out.write(Do::Launch);
+            }
+            (v, 3) if v.starts_with("ui-meet-") => {
+                let Ok((me, _)) = player.single() else { return };
+                let (side, n, far) = match v {
+                    "ui-meet-hunter" => (Side::Hunter, 1, 60.0),
+                    "ui-meet-smuggler" => (Side::Smuggler, 1, 60.0),
+                    "ui-meet-muster" => (Side::Muster, 1, 60.0),
+                    "ui-meet-reeds" => (Side::Reeds, 3, 90.0),
+                    "ui-meet-coil" => (Side::Coil, 1, 220.0),
+                    _ => (Side::Shard, 2, 70.0),
+                };
+                for i in 0..n {
+                    let at = Transform::from_translation(me.translation + me.forward() * far + me.right() * (16.0 - i as f32 * 30.0) + Vec3::Y * (4.0 + i as f32 * 9.0)).looking_to(*me.right() - *me.forward() * 0.5, Vec3::Y);
+                    let ship = spawn_ship(&mut commands, &models, &fx, side, at, Vec3::ZERO, None, 0.5);
+                    commands.entity(ship).insert(Mind::Cruise(at.translation + at.forward() * 5000.0));
+                    target.0 = Some(ship);
+                }
+            }
             ("ui-tour", 1) => {
                 life.0.credits = 5_000;
                 out.write(Do::Fit(crate::career::Fitting::Pilot));
@@ -240,7 +313,9 @@ pub fn walk(
             }
             ("ui-tour", 2) => {
                 let near = drift.0.in_range(life.0.system, life.0.fuel);
-                course.to = near.first().copied();
+                // APEX_SYSTEM is the kind of station to visit, counted as in `Harbour::ALL`.
+                let kind = dev.system.and_then(|k| Harbour::ALL.get(k).copied());
+                course.to = near.iter().find(|i| kind.is_none_or(|k| drift.0.systems[**i].harbour() == k)).or(near.first()).copied();
                 info!("tour: {} crates, {} credits, bound for {:?}", life.0.loaded(), life.0.credits, course.to);
                 out.write(Do::Launch);
             }
@@ -266,19 +341,50 @@ pub fn walk(
         }
         if let Ok((me, motion)) = player.single() {
             let jumped = life.0.record.jumps > 0;
-            hands.auto = Some(if jumped { crate::play::berth_pilot(me, motion) } else { Stick { throttle: 1.0, boost: true, ..default() } });
+            hands.auto = Some(if traffic.stopped() { Stick::default() } else if jumped { crate::play::berth_pilot(me, motion) } else { Stick { throttle: 1.0, boost: true, ..default() } });
             if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
                 course.leap = Leap::Charging(0.0);
             }
         }
     }
+    for n in said.read() {
+        info!("note at {now:.1} s: {}", n.0);
+    }
+    // Stands still for the patrol, or does not.
+    if matches!(view.as_str(), "ui-board" | "ui-flee" | "ui-bribe" | "ui-dump") && player.single().is_ok() {
+        let run = view == "ui-flee" || traffic.check == Check::Unseen;
+        hands.throttle = if run { 0.6 } else { 0.0 };
+        // Looks at whoever is coming aboard.
+        let guest = match traffic.check { Check::Hailed { by, .. } | Check::Aboard { by, .. } => ships.iter().find(|s| s.0 == by).map(|s| s.1.translation), _ => None };
+        let turn = match (guest, player.single()) { (Some(at), Ok((me, motion))) if !run => flight::steer(me, motion.spin, at).0, _ => Vec3::ZERO };
+        hands.auto = Some(Stick { turn, throttle: hands.throttle, ..default() });
+    }
+    // Leaves with the convoy, jumps, and leads it in.
+    if view == "ui-escort" && let Ok((me, motion)) = player.single() {
+        let jumped = life.0.record.jumps > 0;
+        let goal = if jumped { Vec3::new(0.0, 400.0, -1300.0) } else { Vec3::new(0.0, 300.0, -9000.0) };
+        let (turn, _) = flight::steer(me, motion.spin, goal);
+        hands.auto = Some(Stick { turn, throttle: 0.35, ..default() });
+        if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
+            course.leap = Leap::Charging(0.0);
+        }
+    }
+    // Keeps whoever was met in front of the camera.
+    if view.starts_with("ui-meet-") && let Ok((me, motion)) = player.single() && let Some((_, at, ..)) = target.0.and_then(|t| ships.get(t).ok()) {
+        let (turn, _) = flight::steer(me, motion.spin, at.translation);
+        let throttle = if at.translation.distance(me.translation) > 150.0 { 0.5 } else { 0.05 };
+        hands.auto = Some(Stick { turn, throttle, ..default() });
+        hands.throttle = throttle;
+    }
     // A stand-in pilot who fights with the same brain the raiders use.
-    if view == "ui-fight" && let Ok((me, motion)) = player.single() {
-        let foe = ships.iter().filter(|s| *s.3 == Side::Raider).min_by(|a, b| a.1.translation.distance(me.translation).total_cmp(&b.1.translation.distance(me.translation)));
+    if matches!(view.as_str(), "ui-fight" | "ui-bounty" | "ui-rob") && let Ok((me, motion)) = player.single() {
+        let prey = if view == "ui-rob" { Side::Hauler } else { Side::Raider };
+        let foe = ships.iter().filter(|s| *s.3 == prey).min_by(|a, b| a.1.translation.distance(me.translation).total_cmp(&b.1.translation.distance(me.translation)));
         target.0 = foe.map(|f| f.0);
         let foe = foe.map(|f| flight::Foe { at: f.1.translation, velocity: f.2.velocity });
         let stick = foe.map_or(Stick { throttle: 0.5, ..default() }, |f| flight::think(Mind::Hunt, me, motion, Some(f), 1.0, 0.95, crate::play::SHOT_SPEED, time.delta_secs()).1);
-        hands.auto = Some(stick);
+        // A robber stops shooting once the shield is down.
+        hands.auto = Some(Stick { fire: stick.fire && !(view == "ui-rob" && traffic.hinted), ..stick });
         hands.throttle = stick.throttle;
     }
 }
@@ -299,11 +405,23 @@ pub fn learn(
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(&Transform, &Motion, &Side)>,
     crates: Query<&Transform, With<Pod>>,
-    mut last: Local<Option<usize>>,
-    mut wait: Local<f32>,
+    traffic: Res<Traffic>,
+    (mut last, mut wait, mut pressed): (Local<Option<usize>>, Local<f32>, Local<bool>),
 ) {
     use KeyCode::*;
-    if dev.view.as_deref() != Some("ui-learn") {
+    // The other scenes only ever need one key, at the right moment.
+    let press = match dev.view.as_deref() {
+        Some("ui-learn") => None,
+        Some("ui-rob") if traffic.hinted => Some(KeyG),
+        Some("ui-bribe") if matches!(traffic.check, Check::Aboard { left, .. } if left < 4.0) => Some(KeyG),
+        Some("ui-dump") if matches!(traffic.check, Check::Hailed { .. }) => Some(KeyC),
+        _ => return,
+    };
+    if let Some(key) = press {
+        if !*pressed {
+            keys.press(key);
+        }
+        *pressed = true;
         return;
     }
     let now = time.elapsed_secs();

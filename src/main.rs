@@ -3,8 +3,10 @@
 mod about;
 mod career;
 mod dev;
+mod duty;
 mod effects;
 mod flight;
+mod folk;
 mod galaxy;
 mod mac;
 mod market;
@@ -13,9 +15,11 @@ mod play;
 mod scene;
 mod settings;
 mod sky;
+mod solid;
 mod sound;
 mod tutor;
 mod ui;
+mod work;
 
 use bevy::{asset::AssetPlugin, diagnostic::FrameTimeDiagnosticsPlugin, light::DirectionalLightShadowMap, prelude::*, window::{WindowResizeConstraints, WindowResolution}};
 
@@ -43,7 +47,7 @@ fn main() {
             ..default()
         }),
     )
-    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
+    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
     .add_observer(scene::plate_hulls)
     .insert_resource(settings)
     .insert_resource(ClearColor(Color::BLACK))
@@ -57,8 +61,9 @@ fn main() {
     .add_systems(Update, (scene::arrive, scene::light_from_nebula, scene::turn_rocks, dev::pose, dev::shots).chain())
     .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems))
     .add_systems(Update, dev::walk.run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
-    // Test runs never touch a real career.
-    app.world_mut().resource_mut::<ui::Front>().off_disk = testing;
+    // Test runs never touch a real career, not even those that open a window.
+    let staged = app.world().resource::<dev::Dev>().view.is_some();
+    app.world_mut().resource_mut::<ui::Front>().off_disk = testing || staged;
     if app.world().resource::<dev::Dev>().film.is_some() {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 30.0)));
     }

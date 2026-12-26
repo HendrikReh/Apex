@@ -15,8 +15,11 @@ use crate::{
     about,
     career::{Career, Fitting},
     flight::{self, Berth, Motion},
-    market::{Counter, GOODS},
-    play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Side, Target, Traffic},
+    market::{CAPTIVES, Counter, GOODS, LAWLESS},
+    play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Target, Traffic},
+    duty::{Check, Quarry},
+    folk::{Side, VISITORS, enemies},
+    work::Job,
     scene::{Arrive, Drift, MainCamera, STATION},
     settings::{DISPLAYS, LOUDEST, Level, SWIFTEST, Set, Settings},
     sky::Place,
@@ -63,6 +66,9 @@ pub enum Desk {
     #[default]
     Market,
     Yard,
+    Jobs,
+    /// Only there once there is something in it.
+    Log,
 }
 
 #[derive(Message, Clone, Copy, PartialEq, Debug)]
@@ -80,6 +86,13 @@ pub enum Do {
     Sell(usize, u32),
     Fit(Fitting),
     Service,
+    Settle,
+    /// Lets the captives in the hold walk out.
+    Free,
+    Take(u64),
+    GiveUp(u64),
+    /// Opens the chart with this system picked.
+    Show(usize),
     Launch,
     Pick(usize),
     Plot,
@@ -119,6 +132,7 @@ struct Skin(Color, Color);
 enum Live {
     Speed,
     Purse,
+    Duty,
     Course,
     Berth,
     TargetName,
@@ -301,7 +315,7 @@ fn act(
                 exit.write(AppExit::Success);
             }
             Do::Desk(d) => front.desk = d,
-            Do::Buy(..) | Do::Sell(..) | Do::Fit(_) | Do::Service if docked => {
+            Do::Buy(..) | Do::Sell(..) | Do::Fit(_) | Do::Service | Do::Settle | Do::Free if docked => {
                 let mut refused = None;
                 match what {
                     Do::Buy(good, n) => {
@@ -323,6 +337,11 @@ fn act(
                         }
                     }
                     Do::Fit(f) => refused = life.0.fit(f).err(),
+                    Do::Settle => refused = life.0.settle().err(),
+                    Do::Free => {
+                        let n = life.0.set_free();
+                        notes.write(Note(if n == 1 { "One of them stays at the lock for a moment, looking back at your ship.".into() } else { format!("{n} people walk out into the light. Nobody asks what they cost.") }));
+                    }
                     _ => {
                         life.0.service();
                     }
@@ -337,6 +356,26 @@ fn act(
                     }
                 }
                 save(&mut life, &mut front);
+            }
+            Do::Take(id) if docked => {
+                match life.0.accept(&drift.0, id) {
+                    Some(why) => {
+                        notes.write(Note(why.into()));
+                        cues.write(Cue::Deny);
+                    }
+                    None => {
+                        cues.write(Cue::Coin);
+                    }
+                }
+                save(&mut life, &mut front);
+            }
+            Do::GiveUp(id) if docked => {
+                life.0.drop_job(id);
+                save(&mut life, &mut front);
+            }
+            Do::Show(system) => {
+                front.sheet = Sheet::Chart;
+                front.picked = Some(system);
             }
             Do::Launch if docked => {
                 save(&mut life, &mut front);
@@ -759,8 +798,8 @@ fn pause(p: &mut ChildSpawnerCommands) {
 fn key_list(p: &mut ChildSpawnerCommands) {
         p.spawn(Node { column_gap: px(36), ..row(0.0) }).insert(Node { align_items: AlignItems::FlexStart, column_gap: px(40), ..default() }).with_children(|p| {
             for list in [
-                [("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift")],
-                [("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view")],
+                [("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband")],
+                [("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob")],
             ] {
                 p.spawn(col(6.0)).with_children(|p| {
                     for (k, v) in list {
@@ -798,6 +837,7 @@ fn ending(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Dr
                 ("Trading profit", credits(r.profit)),
                 ("Credits", credits(life.credits)),
                 ("Raiders", r.raiders.to_string()),
+                ("Jobs done", r.jobs.to_string()),
                 ("Jumps", r.jumps.to_string()),
                 ("Systems seen", format!("{} of {}", r.visited.len(), drift.0.systems.len())),
                 ("Days out", format!("{:.0}", life.day.ceil())),
@@ -834,13 +874,16 @@ fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &D
             p.spawn(text(format!("{}: {}. {}.", system.trade.label(), system.trade.blurb(), system.order_label()), body(17.0), PAPER));
         });
         p.spawn(row(8.0)).with_children(|p| {
-            for (d, label) in [(Desk::Market, "Market"), (Desk::Yard, "Yard")] {
+            let met = life.known.iter().any(|k| *k > 0);
+            for (d, label) in [(Desk::Market, "Market"), (Desk::Yard, "Yard"), (Desk::Jobs, "Jobs")].into_iter().chain(met.then_some((Desk::Log, "Log"))) {
                 if front.desk == d { strong(p, label, Do::Desk(d)) } else { plain(p, label, Do::Desk(d)) }
             }
         });
         match front.desk {
             Desk::Market => market(p, life, drift),
             Desk::Yard => yard(p, life),
+            Desk::Jobs => job_board(p, life, drift),
+            Desk::Log => visitors_log(p, life),
         }
     });
     // The pilot's side of the counter.
@@ -874,12 +917,22 @@ fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &D
             line(p, "Fuel", format!("{:.1} of {:.1} ly", life.fuel, life.range()));
             line(p, "Hull", format!("{:.0}%", life.hull * 100.0));
             line(p, "Day", format!("{:.0}", life.day + 1.0));
+            if life.price > 0 {
+                line(p, "Price on you", credits(life.price));
+            }
         });
         let (fuel, hull) = life.service_price();
         let wide = Node { width: percent(100), padding: pad(18.0, 12.0), ..default() };
         if fuel + hull > 0 {
             let what = match (fuel > 0, hull > 0) { (true, true) => "Refuel and repair", (true, false) => "Refuel", _ => "Repair" };
             p.spawn(button(Do::Service, wide.clone(), INK_2, INK_3)).with_child(text(format!("{what}, {} credits", credits(fuel + hull)), bold(16.0), PAPER));
+        }
+        if life.price > 0 && life.credits >= life.price {
+            p.spawn(button(Do::Settle, wide.clone(), INK_2, INK_3)).with_child(text(format!("Buy back the writ, {} credits", credits(life.price)), bold(16.0), PAPER));
+        }
+        let captives = life.hold[CAPTIVES];
+        if captives > 0 && system.order >= LAWLESS {
+            p.spawn(button(Do::Free, wide.clone(), INK_2, INK_3)).with_child(text(if captives == 1 { "Set the captive free".into() } else { format!("Set {captives} captives free") }, bold(16.0), TEAL));
         }
         p.spawn(button(Do::Open(Sheet::Chart), wide.clone(), INK_2, INK_3)).with_child(text("Chart", bold(16.0), PAPER));
         if life.may_retire() {
@@ -898,7 +951,7 @@ fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &D
     notes_column(p, false);
 }
 
-const COLS: [f32; 5] = [210.0, 76.0, 84.0, 84.0, 124.0];
+const COLS: [f32; 5] = [184.0, 76.0, 84.0, 84.0, 124.0];
 
 fn market(p: &mut ChildSpawnerCommands, life: &Career, drift: &Drift) {
     let counter = Counter { system: &drift.0.systems[life.system], index: life.system, day: life.day };
@@ -913,19 +966,24 @@ fn market(p: &mut ChildSpawnerCommands, life: &Career, drift: &Drift) {
         });
         for (k, good) in GOODS.iter().enumerate() {
             let (stock, held) = (counter.stock(k, &life.shifts), life.hold[k]);
+            // Nobody puts these on the list. They are there when somebody has them.
+            if good.illicit() && stock == 0 && held == 0 {
+                continue;
+            }
+            let wanted = counter.takes(k);
             let (ask, bid) = (counter.ask(k, &life.shifts), counter.bid(k, &life.shifts));
-            p.spawn(Node { height: px(38), border: UiRect::top(px(1)), ..row(8.0) }).insert(BorderColor::all(LINE)).with_children(|p| {
-                cell(p, COLS[0], good.name.into(), bold(17.0), if good.illicit { RED } else { PAPER }, false);
+            p.spawn(Node { height: px(37), border: UiRect::top(px(1)), ..row(8.0) }).insert(BorderColor::all(LINE)).with_children(|p| {
+                cell(p, COLS[0], good.name.into(), bold(17.0), if good.illicit() { RED } else { PAPER }, false);
                 cell(p, COLS[1], stock.to_string(), body(16.0), if stock == 0 { MUTED } else { PAPER }, true);
                 cell(p, COLS[2], credits(ask), body(16.0), PAPER, true);
                 // Selling at a profit shows in green, at a loss in red.
                 let tint = match life.cost(k) { Some(c) if bid > c => TEAL, Some(c) if bid < c => RED, _ => PAPER };
-                cell(p, COLS[3], credits(bid), body(16.0), tint, true);
+                cell(p, COLS[3], if wanted { credits(bid) } else { "no one".into() }, body(16.0), if wanted { tint } else { MUTED }, true);
                 let holding = match life.cost(k) { Some(c) if c > 0 => format!("{held} at {}", credits(c)), Some(_) => format!("{held}, found"), None => "–".into() };
                 cell(p, COLS[4], holding, body(16.0), if held > 0 { PAPER } else { MUTED }, true);
                 p.spawn(Node { margin: UiRect::left(px(14)), ..row(5.0) }).with_children(|p| {
                     let small = Node { width: px(54), padding: pad(0.0, 5.0), ..default() };
-                    for (label, what, open) in [("Buy", Do::Buy(k, 1), stock > 0), ("Buy 5", Do::Buy(k, 5), stock > 0), ("Sell", Do::Sell(k, 1), held > 0), ("All", Do::Sell(k, 999), held > 0)] {
+                    for (label, what, open) in [("Buy", Do::Buy(k, 1), stock > 0), ("Buy 5", Do::Buy(k, 5), stock > 0), ("Sell", Do::Sell(k, 1), held > 0 && wanted), ("All", Do::Sell(k, 999), held > 0 && wanted)] {
                         if open {
                             p.spawn(button(what, small.clone(), INK_2, INK_3)).with_child(text(label, bold(14.0), PAPER));
                         } else {
@@ -960,6 +1018,66 @@ fn yard(p: &mut ChildSpawnerCommands, life: &Career) {
                     faint(p, &format!("{} credits", credits(f.price(owned))));
                 } else {
                     strong(p, &format!("Fit for {}", credits(f.price(owned))), Do::Fit(f));
+                }
+            });
+        }
+    });
+}
+
+/// Work besides cargo: what the pilot has agreed to, then what else is on offer.
+fn job_board(p: &mut ChildSpawnerCommands, life: &Career, drift: &Drift) {
+    let galaxy = &drift.0;
+    let far = |to: usize| match galaxy.route(life.system, to, life.range()) {
+        Some(r) if r.len() == 1 => "here".to_string(),
+        Some(r) if r.len() == 2 => "1 jump".to_string(),
+        Some(r) => format!("{} jumps", r.len() - 1),
+        None => "out of reach".to_string(),
+    };
+    let card = |p: &mut ChildSpawnerCommands, i: usize, j: &Job, mine: bool| {
+        p.spawn(Node { border: UiRect::top(px(if i == 0 { 0 } else { 1 })), padding: pad(0.0, 11.0), justify_content: JustifyContent::SpaceBetween, ..row(18.0) }).insert(BorderColor::all(LINE)).with_children(|p| {
+            p.spawn(Node { max_width: px(560), ..col(2.0) }).with_children(|p| {
+                p.spawn(row(12.0)).with_children(|p| {
+                    p.spawn(text(j.title(), bold(18.0), if j.lawful() { PAPER } else { RED }));
+                    p.spawn(text(format!("{} credits", credits(j.pay)), bold(16.0), AMBER));
+                });
+                p.spawn(text(j.text(galaxy), body(16.0), PAPER));
+                p.spawn(text(format!("{}, until day {:.0}{}", far(j.place()), j.by, if mine { format!(". {}.", j.status(galaxy, life.system)) } else { String::new() }), body(14.0), MUTED));
+            });
+            p.spawn(row(8.0)).with_children(|p| {
+                plain(p, "Chart", Do::Show(j.place()));
+                if mine { plain(p, "Give up", Do::GiveUp(j.id)) } else { strong(p, "Take it", Do::Take(j.id)) }
+            });
+        });
+    };
+    if !life.jobs.is_empty() {
+        p.spawn(panel(Node { padding: pad(20.0, 8.0), ..col(0.0) })).with_children(|p| {
+            for (i, j) in life.jobs.iter().enumerate() {
+                card(p, i, j, true);
+            }
+        });
+    }
+    let offers = life.offers(galaxy);
+    p.spawn(panel(Node { padding: pad(20.0, 8.0), ..col(0.0) })).with_children(|p| {
+        for (i, j) in offers.iter().take(6 - life.jobs.len()).enumerate() {
+            card(p, i, j, false);
+        }
+        if offers.is_empty() {
+            p.spawn(text("The board is empty. New work goes up every few days.", body(16.0), MUTED)).insert(Node { margin: UiRect::vertical(px(10)), ..default() });
+        }
+    });
+}
+
+/// What has been learnt about the visitors so far. Says nothing about how many kinds there are.
+fn visitors_log(p: &mut ChildSpawnerCommands, life: &Career) {
+    p.spawn(panel(Node { padding: pad(24.0, 20.0), ..col(22.0) })).with_children(|p| {
+        for (v, known) in VISITORS.iter().zip(life.known).filter(|(_, k)| *k > 0) {
+            p.spawn(col(7.0)).with_children(|p| {
+                p.spawn(text(v.name, bold(20.0), TEAL));
+                for line in &v.learned[..known as usize] {
+                    p.spawn(text(*line, body(17.0), PAPER));
+                }
+                if (known as usize) < v.learned.len() {
+                    p.spawn(text("There is more to this. Keep one in sight for a while the next time.", body(16.0), MUTED));
                 }
             });
         }
@@ -1048,6 +1166,7 @@ fn chart(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Dri
                                 for (k, v, c) in [
                                     ("Distance", format!("{:.1} ly", g.distance(life.system, i)), PAPER),
                                     ("Route", jumps, PAPER),
+                                    ("Station", s.harbour().label().to_string(), PAPER),
                                     ("Order", s.order_label().to_string(), if s.order < 0.2 { RED } else if s.order < 0.45 { AMBER } else { PAPER }),
                                     ("Visited", if life.record.visited.contains(&i) { "yes" } else { "no" }.to_string(), PAPER),
                                 ] {
@@ -1118,7 +1237,11 @@ fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
         gauge(p, "Throttle", Bar::Throttle, AMBER);
         gauge(p, "Fuel", Bar::Fuel, TEAL);
     });
-    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(34), top: px(24), ..default() })).with_child((text("", bold(16.0), PAPER), Live::Purse, TextLayout::justify(Justify::Right), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(34), top: px(24), align_items: AlignItems::FlexEnd, ..col(8.0) })).with_children(|p| {
+        for (line, size, tint) in [(Live::Purse, 16.0, PAPER), (Live::Duty, 15.0, AMBER)] {
+            p.spawn((text("", bold(size), tint), line, TextLayout::justify(Justify::Right), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+        }
+    });
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, top: px(22), width: percent(100), align_items: AlignItems::Center, ..col(4.0) })).with_children(|p| {
         p.spawn((text("", head(28.0), PAPER), Live::Course, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
         p.spawn((text("", bold(18.0), AMBER), Live::Berth, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
@@ -1177,7 +1300,7 @@ fn live_text(
     target: Res<Target>,
     hands: Res<Hands>,
     player: Query<(&Transform, &Motion), With<Player>>,
-    ships: Query<(&Transform, &Side)>,
+    ships: Query<(&Transform, &Side, Option<&Quarry>)>,
     picture: Option<Res<crate::picture::Picture>>,
     stats: Res<DiagnosticsStore>,
 ) {
@@ -1190,6 +1313,7 @@ fn live_text(
         let now = match live {
             Live::Speed => me.map_or(String::new(), |(_, m)| format!("{:.0}", m.velocity.length())),
             Live::Purse => format!("{} credits\n{}\nHold {} of {}", credits(life.0.credits), life.0.rank(), life.0.loaded(), life.0.space()),
+            Live::Duty => life.0.jobs.iter().map(|j| j.status(&drift.0, life.0.system)).collect::<Vec<_>>().join("\n"),
             Live::Course => match (course.leap, course.to) {
                 (Leap::Charging(t), Some(to)) => format!("Jumping to {} in {:.0}", drift.0.systems[to].name, (4.0 - t).ceil()),
                 (Leap::Tunnel(_), _) => String::new(),
@@ -1197,7 +1321,9 @@ fn live_text(
                 _ => String::new(),
             },
             Live::Berth => match (traffic.berth.0, hands.hired) {
-                _ if traffic.wanted => "Wardens hostile. No berth here.".into(),
+                _ if let Check::Hailed { left, .. } = traffic.check => format!("Stop and hold still. X cuts the engines. {:.0}", left.ceil()),
+                _ if let Check::Aboard { left, .. } = traffic.check => format!("Wardens aboard. Hold still. {:.0}", left.ceil()),
+                _ if traffic.wanted => "Wanted. To berth here is to give yourself up.".into(),
                 (_, true) => "Berthing pilot flying. B to take over.".into(),
                 // No advice on arriving to someone on the way out.
                 _ if me.is_some_and(|(_, m)| m.velocity.z < 0.0) => String::new(),
@@ -1207,9 +1333,10 @@ fn live_text(
                 _ => String::new(),
             },
             Live::TargetName => match (target.0.and_then(|t| ships.get(t).ok()), me) {
-                (Some((t, side)), Some((m, _))) => {
-                    let name = match side { Side::Raider if tutor.step == Some(4) => "Practice drone", Side::Raider => "Burr, raider", Side::Warden => "Lantern, warden", Side::Hauler => "Drayman, hauler", Side::Player => "" };
-                    format!("{name}\n{:.0} m", t.translation.distance(m.translation))
+                (Some((t, side, mark)), Some((m, _))) => {
+                    let name = if *side == Side::Raider && tutor.step == Some(4) { "Practice drone" } else if let Some(mark) = mark { &mark.name } else { side.name(&life.0.known) };
+                    let watching = side.visitor().and_then(|k| traffic.insight(life.0.known[k])).map_or(String::new(), |t| format!("\nWatching, {:.0}%", t * 100.0));
+                    format!("{name}\n{:.0} m{watching}", t.translation.distance(m.translation))
                 }
                 _ => String::new(),
             },
@@ -1225,9 +1352,10 @@ fn live_text(
     }
 }
 
-fn bars(mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar)>, life: Res<Life>, hands: Res<Hands>, tutor: Res<Tutor>, target: Res<Target>, player: Query<&Ship, With<Player>>, ships: Query<&Ship>) {
+fn bars(mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar)>, life: Res<Life>, hands: Res<Hands>, tutor: Res<Tutor>, target: Res<Target>, player: Query<&Ship, With<Player>>, ships: Query<(&Ship, &Side)>) {
     let me = player.single().ok();
-    let them = target.0.and_then(|t| ships.get(t).ok());
+    // Of a stranger, not even that much can be told.
+    let them = target.0.and_then(|t| ships.get(t).ok()).filter(|(_, side)| side.visitor().is_none_or(|k| life.0.known[k] > 0)).map(|t| t.0);
     for (mut node, mut tint, bar) in &mut bars {
         let hull = |s: &Ship| s.hull / s.hull_max;
         let shield = |s: &Ship| s.shield / s.shield_max;
@@ -1255,6 +1383,7 @@ fn marks(
     camera: Single<(&Camera, &Transform), With<MainCamera>>,
     hands: Res<Hands>,
     target: Res<Target>,
+    traffic: Res<Traffic>,
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(Entity, &Transform, &Motion, &Side), With<Ship>>,
     pods: Query<&Transform, With<Pod>>,
@@ -1275,7 +1404,9 @@ fn marks(
         let v = eye.rotation.inverse() * (at - eye.translation);
         Vec2::new(v.x, -v.y).normalize_or(Vec2::Y)
     };
-    let mut foes: Vec<_> = ships.iter().filter(|(_, _, _, s)| **s == Side::Raider).map(|(_, t, ..)| t.translation).collect();
+    let quarrel = traffic.quarrel();
+    let hostile = |s: &Side| enemies(*s, Side::Player, quarrel);
+    let mut foes: Vec<_> = ships.iter().filter(|(_, _, _, s)| hostile(s)).map(|(_, t, ..)| t.translation).collect();
     foes.sort_by(|a, b| a.distance(me.translation).total_cmp(&b.distance(me.translation)));
     let crates: Vec<Vec3> = pods.iter().map(|t| t.translation).filter(|t| t.distance(me.translation) < 2500.0).take(8).collect();
     let chosen = target.0.and_then(|t| ships.get(t).ok());
@@ -1285,13 +1416,13 @@ fn marks(
         let spot = match mark {
             Mark::Stick => (hands.stick.length() > 0.03).then(|| size / 2.0 + hands.stick * 120.0),
             Mark::Target => chosen.and_then(|(_, t, _, side)| {
-                *border = BorderColor::all(if *side == Side::Raider { RED } else { TEAL });
+                *border = BorderColor::all(if hostile(side) { RED } else if side.visitor().is_some() { PAPER } else { TEAL });
                 let near = (3200.0 / t.translation.distance(me.translation).max(1.0) * 6.0).clamp(34.0, 190.0);
                 node.width = px(near);
                 node.height = px(near);
                 project(t.translation)
             }),
-            Mark::Lead => chosen.filter(|c| *c.3 == Side::Raider && c.1.translation.distance(me.translation) < 1100.0).and_then(|(_, t, m, _)| {
+            Mark::Lead => chosen.filter(|c| hostile(c.3) && c.1.translation.distance(me.translation) < 1100.0).and_then(|(_, t, m, _)| {
                 flight::lead(me.translation, t.translation, m.velocity - motion.velocity, SHOT_SPEED).and_then(project)
             }),
             Mark::Station => project(STATION).filter(|_| me.translation.distance(STATION) > 400.0),

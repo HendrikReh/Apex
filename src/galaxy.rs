@@ -73,6 +73,45 @@ impl Trade {
     }
 }
 
+/// The kinds of station. The oldest ones stand where the law is strongest, everywhere else the trade decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Harbour {
+    Spindle,
+    Grist,
+    Trellis,
+    Bellows,
+    Carafe,
+    Orrery,
+    LeanTo,
+}
+
+impl Harbour {
+    pub const ALL: [Self; 7] = [Self::Spindle, Self::Grist, Self::Trellis, Self::Bellows, Self::Carafe, Self::Orrery, Self::LeanTo];
+    /// Name of the model, and of its entry in `solids.json`.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Spindle => "spindle",
+            Self::Grist => "grist",
+            Self::Trellis => "trellis",
+            Self::Bellows => "bellows",
+            Self::Carafe => "carafe",
+            Self::Orrery => "orrery",
+            Self::LeanTo => "leanto",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Spindle => "Spindle",
+            Self::Grist => "Grist",
+            Self::Trellis => "Trellis",
+            Self::Bellows => "Bellows",
+            Self::Carafe => "Carafe",
+            Self::Orrery => "Orrery",
+            Self::LeanTo => "Lean-to",
+        }
+    }
+}
+
 /// Surface types, in the order `planet.wgsl` numbers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum World {
@@ -106,6 +145,17 @@ impl System {
             o if o < 0.45 => "Uneasy",
             o if o < 0.75 => "Watched",
             _ => "Patrolled",
+        }
+    }
+    pub fn harbour(&self) -> Harbour {
+        match self.trade {
+            _ if self.order >= 0.9 => Harbour::Spindle,
+            Trade::Quarry => Harbour::Grist,
+            Trade::Orchard => Harbour::Trellis,
+            Trade::Foundry => Harbour::Bellows,
+            Trade::Cistern => Harbour::Carafe,
+            Trade::Archive => Harbour::Orrery,
+            Trade::Outpost => Harbour::LeanTo,
         }
     }
     /// Expected raiders on arrival.
@@ -221,6 +271,18 @@ fn name(rng: &mut Rng) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_station_can_be_found() {
+        for seed in [1984, 1, 2, 3] {
+            let g = Galaxy::new(seed, crate::career::SYSTEMS);
+            assert_eq!(g.systems[HOME].harbour(), Harbour::Spindle);
+            for h in Harbour::ALL {
+                let found: Vec<_> = (0..g.systems.len()).filter(|i| g.systems[*i].harbour() == h).collect();
+                assert!(found.len() >= 3, "seed {seed}: {} of {h:?}", found.len());
+            }
+        }
+    }
 
     #[test]
     fn a_seed_always_gives_the_same_drift() {

@@ -6,6 +6,7 @@ import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
 import super::common::{fbm, hash3, noise, ridged};
 
+// Radius in metres if the mesh is not a unit ball, 1 for ice, unused, unused.
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> stone: vec4<f32>;
 
 // Bowls with a raised lip, one per cell at most.
@@ -37,7 +38,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let m = get_world_from_local(in.instance_index);
     let scale = length(m[0].xyz);
     let turn = mat3x3<f32>(m[0].xyz / scale, m[1].xyz / scale, m[2].xyz / scale);
-    let p = transpose(turn) * (in.world_position.xyz - m[3].xyz) / scale;
+    let p = transpose(turn) * (in.world_position.xyz - m[3].xyz) / (scale * max(stone.x, 1.0));
     let n = normalize(transpose(turn) * pbr.world_normal);
     // Detail finer than a pixel would only sparkle.
     let px = max(length(fwidth(p)), 1e-5);
@@ -55,7 +56,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let dust = smoothstep(-0.03, 0.03, h);
     var c = pbr.material.base_color.rgb * (0.62 + 0.76 * noise(p * 17.0) * fine + 0.38 * (1.0 - fine));
     c = mix(c * vec3(0.62, 0.58, 0.56), c * vec3(1.12, 1.06, 0.98), dust);
-    c = mix(c, vec3(0.20, 0.095, 0.050), vein * 0.55);
+    c = mix(c, mix(vec3(0.20, 0.095, 0.050), vec3(0.62, 0.80, 0.90), stone.y), vein * 0.55);
     pbr.material.base_color = vec4(c, 1.0);
     pbr.diffuse_occlusion *= mix(0.45, 1.0, smoothstep(-0.05, 0.01, h));
 }

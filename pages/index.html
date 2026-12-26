@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Apex · Start with a small ship. End with a name.</title>
-  <meta name="description" content="An open-ended space trading and combat game for Macs with Apple silicon: 240 star systems, dogfights, manual docking and a tutorial that teaches by doing.">
+  <meta name="description" content="An open-ended space trading and combat game for Macs with Apple silicon: 240 star systems, dogfights, manual docking, smuggling, bounties and a tutorial that teaches by doing.">
   <meta name="theme-color" content="#07090f">
   <link rel="canonical" href="https://hendrikreh.github.io/Apex/">
   <meta property="og:type" content="website">
@@ -28,6 +28,7 @@
     <a class="brand" href="#top"><img src="assets/logo.svg" alt="" width="40" height="40">Apex</a>
     <nav aria-label="Main menu">
       <a href="#trade">Trade</a>
+      <a href="#work">Work</a>
       <a href="#fight">Fight</a>
       <a href="#ships">Ships</a>
       <a href="#worlds">Worlds</a>
@@ -45,7 +46,7 @@
       </figure>
       <div class="wrap intro">
         <h1 id="headline">Start with a small ship. End with a&nbsp;name.</h1>
-        <p class="pitch">Apex is an open-ended space trading and combat game for Macs with Apple silicon. Six hundred credits, sixteen crates of room, 240 star systems. What you make of it is up to you.</p>
+        <p class="pitch">Apex is an open-ended space trading and combat game for Macs with Apple silicon. Six hundred credits, sixteen crates of room, 240 star systems. Trade, smuggle, hunt, guard or rob: what you make of it is up to you.</p>
         <div class="actions">
           <a class="button" href="#install">Install it</a>
           <button class="quiet" type="button" id="toggle" hidden>Pause film</button>
@@ -58,9 +59,9 @@
       <div>
         <h2 id="trade-title">Buy low, jump, sell high</h2>
         <p>Orchards need machinery. Foundries are always hungry for reactor salt. Every station has its own shelves and its own prices, and what you buy or sell moves them.</p>
-        <p>Profit goes into the ship: a longer hold, tuned lances, a second shield loop, a drive that reaches further. Unstamped crates pay best, until a warden looks into your hold.</p>
+        <p>Profit goes into the ship: a longer hold, tuned lances, a second shield loop, a drive that reaches further.</p>
       </div>
-      <a class="shot" href="assets/market.webp"><img src="assets/market.webp" alt="The market at Underlamp: twelve goods with stock, buying and selling price, and buttons to trade" width="1440" height="810" loading="lazy"></a>
+      <a class="shot" href="assets/market.webp"><img src="assets/market.webp" alt="The market at Underlamp: eleven goods with stock, buying and selling price, and buttons to trade" width="1440" height="810" loading="lazy"></a>
     </section>
 
     <section class="wrap split flip" aria-labelledby="chart-title">
@@ -69,6 +70,25 @@
         <p>The chart shows how far your drive will carry you and finds the way to anywhere further out. Every new career draws a new Sallow Drift, and there is always a route through it.</p>
       </div>
       <a class="shot" href="assets/chart.webp"><img src="assets/chart.webp" alt="The star chart: named systems around the player, a circle for the jump range and a plotted route" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="wrap split" id="work" aria-labelledby="work-title">
+      <div>
+        <h2 id="work-title">Work for anyone who pays</h2>
+        <p>Every station has a job board. Hunt a raider by name, clear the lanes for the military, or keep a convoy of haulers alive from one star to the next. The haulers jump when you jump, and you are paid for each one that arrives.</p>
+        <p>Not every client gives a name. Some want an honest hauler gone. You can also skip the client, shoot a freighter’s shield down and ask for its cargo yourself.</p>
+      </div>
+      <a class="shot" href="assets/jobs.webp"><img src="assets/jobs.webp" alt="The job board: an accepted escort on top, more escorts and contracts for the military below it" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="wrap split flip" id="contraband" aria-labelledby="contraband-title">
+      <div>
+        <h2 id="contraband-title">Some cargo should not be on board</h2>
+        <p>Hushdust, stolen lances and crates without a stamp pay far better than flour. Then a patrol tells you to cut your engines, and wardens come aboard.</p>
+        <p>Hold still and lose the lot. Offer them money, if they look like the kind. Dump it before they are close, or run and live with a price on your head. Enough of that, and headhunters come for you.</p>
+        <p>Some dealers sell people. Bring those to a station with wardens and you can open the door for them instead.</p>
+      </div>
+      <a class="shot" href="assets/boarding.webp"><img src="assets/boarding.webp" alt="A patrol ship beside the player’s ship, and the message that wardens are aboard" width="1440" height="810" loading="lazy"></a>
     </section>
 
     <section class="wrap split" id="fight" aria-labelledby="fight-title">
@@ -85,25 +105,60 @@
       <h2 id="ships-title">Who you will meet out there</h2>
       <ul class="cast">
         <li>
-          <img src="assets/saltwing.webp" alt="The Saltwing, a white ship with an engine pod on an outrigger" width="900" height="600" loading="lazy">
+          <img src="assets/saltwing.webp" alt="The Saltwing, a blunt white delta with orange wing tips and four engines" width="900" height="600" loading="lazy">
           <h3>Saltwing</h3>
-          <p>Yours. A lopsided little hauler with one engine out on a boom, two lances and room for sixteen crates.</p>
+          <p>Yours. A blunt little delta that has hauled more than it has fought, with two lances and room for sixteen crates.</p>
         </li>
         <li>
-          <img src="assets/burr.webp" alt="The Burr, a rust-red ship with three curved prongs" width="900" height="600" loading="lazy">
+          <img src="assets/burr.webp" alt="The Burr, a rust-red raider with curved prongs" width="900" height="600" loading="lazy">
           <h3>Burr</h3>
           <p>Raiders fly these. Light, quick, and all prongs. When a Burr has had enough it runs, so do not let it.</p>
         </li>
         <li>
           <img src="assets/drayman.webp" alt="The Drayman, a long freighter strung with cargo tanks" width="900" height="600" loading="lazy">
           <h3>Drayman</h3>
-          <p>The slow backbone of the Drift. Shoot one and the wardens will remember your name for the wrong reasons.</p>
+          <p>The slow backbone of the Drift. Guard it for money or rob it for more, but the wardens keep count.</p>
         </li>
         <li>
-          <img src="assets/lantern.webp" alt="The Lantern, a white patrol ship with two long guns" width="900" height="600" loading="lazy">
+          <img src="assets/lantern.webp" alt="The Lantern, a white patrol ship" width="900" height="600" loading="lazy">
           <h3>Lantern</h3>
-          <p>Wardens keep order from these, and now and then they look into your hold.</p>
+          <p>Wardens keep order from these. If they want to see your hold, they will tell you to stop.</p>
         </li>
+        <li>
+          <img src="assets/snare.webp" alt="The Snare, a grey ship with two long claws reaching forward" width="900" height="600" loading="lazy">
+          <h3>Snare</h3>
+          <p>Headhunters read the same bounties you do. With a high enough price on you, one of them brings a Snare.</p>
+        </li>
+        <li>
+          <img src="assets/moth.webp" alt="The Moth, a dull grey ship with wide wings and no markings" width="900" height="600" loading="lazy">
+          <h3>Moth</h3>
+          <p>Unregistered, unlit and gone before you can ask. Come close and a voice may offer you something cheap.</p>
+        </li>
+        <li>
+          <img src="assets/rampart.webp" alt="The Rampart, an armoured warship in dark blue" width="900" height="600" loading="lazy">
+          <h3>Rampart</h3>
+          <p>The Muster is the closest thing the Drift has to an army. It pays well and is always short of ships.</p>
+        </li>
+        <li>
+          <img src="assets/unknown.webp" alt="White lines of light around a shape too dark to make out" width="900" height="600" loading="lazy">
+          <h3>Unknown contact</h3>
+          <p>It answers no hail. Nobody knows how many kinds there are or what they want. Watch for long enough and you may be the first.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="wrap" id="stations" aria-labelledby="stations-title">
+      <h2 id="stations-title">A station for every trade</h2>
+      <p class="lead">What a place lives on decides what it looks like. From outside you can often tell what will be cheap.</p>
+      <ul class="worlds">
+        <li><img src="assets/station-spindle.webp" alt="A white station with a large ring in front of a blue planet" width="800" height="450" loading="lazy"><h3>Spindle</h3><p>Old, safe and well guarded. Your first berth.</p></li>
+        <li><img src="assets/station-grist.webp" alt="A mined asteroid caged in scaffolding, a planet with glowing lava behind it" width="800" height="450" loading="lazy"><h3>Grist</h3><p>A quarry that eats its own rock.</p></li>
+        <li><img src="assets/station-trellis.webp" alt="Five glass domes full of green on a wide ring" width="800" height="450" loading="lazy"><h3>Trellis</h3><p>Orchards under glass. Short of machinery.</p></li>
+        <li><img src="assets/station-bellows.webp" alt="A dark foundry with glowing furnaces above a lava planet" width="800" height="450" loading="lazy"><h3>Bellows</h3><p>Foundries, hot day and night.</p></li>
+        <li><img src="assets/station-carafe.webp" alt="A shallow dome with round tanks below it, in front of wide planetary rings" width="800" height="450" loading="lazy"><h3>Carafe</h3><p>Melts comets and sells the water.</p></li>
+        <li><img src="assets/station-orrery.webp" alt="A column of glowing discs inside three tilted hoops" width="800" height="450" loading="lazy"><h3>Orrery</h3><p>An archive that sells what it remembers.</p></li>
+        <li><img src="assets/station-leanto.webp" alt="A small patched station with one solar wing" width="800" height="450" loading="lazy"><h3>Lean-to</h3><p>An outpost made of whatever arrived.</p></li>
+        <li><img src="assets/station-lane.webp" alt="Two green lamps mark the way to the open arms of a station" width="800" height="450" loading="lazy"><h3>The way in</h3><p>The same green lamps and open arms everywhere.</p></li>
       </ul>
     </section>
 
@@ -118,7 +173,7 @@
         <li><img src="assets/world-ice.webp" alt="A frozen planet, its cracks lit by a red star" width="800" height="450" loading="lazy"><h3>Ice</h3></li>
         <li><img src="assets/world-dusk.webp" alt="City lights on the night side, the star just over the edge" width="800" height="450" loading="lazy"><h3>Night side</h3></li>
         <li><img src="assets/world-rocks.webp" alt="Cratered asteroids in front of a violet nebula" width="800" height="450" loading="lazy"><h3>Drifting rocks</h3></li>
-        <li><img src="assets/world-station.webp" alt="A ring station above a planet" width="800" height="450" loading="lazy"><h3>The Spindle</h3></li>
+        <li><img src="assets/world-star.webp" alt="A white star behind violet dust" width="800" height="450" loading="lazy"><h3>Star</h3></li>
       </ul>
     </section>
 

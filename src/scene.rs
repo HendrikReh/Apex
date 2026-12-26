@@ -20,7 +20,7 @@ use bevy::{
 
 use crate::{
     flight::LANE,
-    galaxy::{Rng, System},
+    galaxy::{Rng, Harbour, System},
     sky::{self, Local, Place},
 };
 
@@ -50,7 +50,13 @@ pub struct Models {
     pub burr: Handle<WorldAsset>,
     pub drayman: Handle<WorldAsset>,
     pub lantern: Handle<WorldAsset>,
-    pub spindle: Handle<WorldAsset>,
+    pub snare: Handle<WorldAsset>,
+    pub moth: Handle<WorldAsset>,
+    pub rampart: Handle<WorldAsset>,
+    pub reeds: Handle<WorldAsset>,
+    pub coil: Handle<WorldAsset>,
+    pub shard: Handle<WorldAsset>,
+    stations: HashMap<Harbour, Handle<WorldAsset>>,
     pub buoy: Handle<WorldAsset>,
     pub creel: Handle<WorldAsset>,
     rocks: Vec<Handle<Mesh>>,
@@ -64,7 +70,13 @@ pub fn load_models(mut commands: Commands, server: Res<AssetServer>, mut stones:
         burr: scene("burr"),
         drayman: scene("drayman"),
         lantern: scene("lantern"),
-        spindle: scene("spindle"),
+        snare: scene("snare"),
+        moth: scene("moth"),
+        rampart: scene("rampart"),
+        reeds: scene("reeds"),
+        coil: scene("coil"),
+        shard: scene("shard"),
+        stations: Harbour::ALL.into_iter().map(|h| (h, scene(h.file()))).collect(),
         buoy: scene("buoy"),
         creel: scene("creel"),
         rocks: (0..4).map(|i| server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("models/rock_{i}.glb")))).collect(),
@@ -114,6 +126,7 @@ pub fn plate_hulls(
     plain: Res<Assets<StandardMaterial>>,
     mut hulls: ResMut<Assets<Hull>>,
     mut made: Cached<HashMap<(String, u32), Handle<Hull>>>,
+    (mut stones, mut cut): (ResMut<Assets<Stone>>, Cached<HashMap<String, Handle<Stone>>>),
     mut commands: Commands,
 ) {
     let Ok(Plated(size)) = plated.get(ready.entity) else { return };
@@ -122,6 +135,18 @@ pub fn plate_hulls(
         // Glass is smooth and lamps are light. Everything else has been through a few winters.
         let wear = match name.0.as_str() {
             n if n.starts_with("glow") || n == "glass" => continue,
+            // No shipyard ever put a seam in these.
+            n if n.starts_with("alien") || n.starts_with("leaf") || n == "soil" => continue,
+            // What a station holds on to is as rough as the rocks outside.
+            n @ ("rock" | "ore" | "ice") => {
+                let stone = cut.entry(n.into()).or_insert_with(|| {
+                    let base = plain.get(&material.0).cloned().unwrap_or_default();
+                    let (radius, ice) = if n == "ice" { (34.0, 1.0) } else { (85.0, 0.0) };
+                    stones.add(Stone { base, extension: Grit { settings: Vec4::new(radius, ice, 0.0, 0.0) } })
+                });
+                commands.entity(part).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(stone.clone()));
+                continue;
+            }
             "bone" => 0.45,
             "copper" | "machinery" => 0.6,
             _ => 0.85,
@@ -160,7 +185,7 @@ pub fn light_from_nebula(place: Option<Res<Place>>, camera: Query<Entity, With<M
 
 /// Station, lane and rocks. The same system always looks the same.
 pub fn furnish(commands: &mut Commands, system: &System, models: &Models) {
-    commands.spawn((Local, Station, Plated(7.0), WorldAssetRoot(models.spindle.clone()), Transform::from_translation(STATION)));
+    commands.spawn((Local, Station, Plated(7.0), WorldAssetRoot(models.stations[&system.harbour()].clone()), Transform::from_translation(STATION)));
     for i in 0..8 {
         for side in [-1.0, 1.0] {
             let z = -240.0 + (LANE.z + 240.0) * i as f32 / 7.0;

@@ -12,3 +12,6 @@
 *.blend1
 /shots
 /dist
+
+# Python
+__pycache__/

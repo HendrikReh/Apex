@@ -1,0 +1,59 @@
+# Changelog
+
+What changed in Apex, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Saved careers from 0.1.0 still load.
+
+### Added
+
+- **Jobs.** Every station has a board with bounties on named raiders, contracts for the military, escorts for convoys that
+  launch and jump with you, and work for clients who give no name. You can hold three jobs at a time.
+- **Contraband.** Hushdust, stolen lances and captives join the unstamped crates. Loosely watched places sell the goods,
+  and well guarded ones pay the most for them. Captives are only traded where there is no law, and can be set free at any
+  station with wardens.
+- **Boardings.** A patrol may tell you to stop and come aboard. Hold still, offer money (G), dump the crates (C) or run.
+- **Piracy.** Shoot down a hauler's shield and demand its cargo (G). Crimes put a price on you that grows until you buy the
+  writ back or give yourself up. With a high enough price you are an outlaw, and raiders leave you alone.
+- **More people in the Drift.** Headhunters, smugglers and the military, each with a ship of their own.
+- **Unknown contacts.** They answer no hail. What you find out by watching them goes into a new log.
+- **Six new stations.** Quarries, orchards, foundries, cisterns, archives and outposts each have their own. The Spindle
+  remains where a place is well guarded. Ships now bump into the real shape of a station.
+- Test views that play out boardings, escorts, bounties, robberies and meetings by themselves. They are listed at the top
+  of `src/dev.rs`.
+
+### Changed
+
+- The Saltwing is now a blunt delta with four engines, and Burr, Drayman and Lantern have new models.
+- Your engines go dark when you close the throttle.
+- Wardens no longer find contraband just by flying past. They have to come aboard.
+- A few stray hits on a lawful ship you were not aiming at only earn a warning.
+- You can berth while wanted. It counts as giving yourself up.
+- The market lists illegal goods only where someone sells them or you carry them.
+- The project page, its film, the help page and the README show and explain all of this.
+- `AGENTS.md` is the one set of instructions for coding agents, and `CLAUDE.md` only imports it.
+
+### Fixed
+
+- A test view that opened a window (`APEX_VIEW` without `APEX_SHOTS`) started a new career and saved it over yours.
+
+## [0.1.0] - 2026-12-26
+
+The first public version.
+
+### Added
+
+- Trade, combat, manual docking and jumps between the 240 systems of the Sallow Drift. Every new career draws a new one.
+- A market with twelve goods, six upgrades for the ship, a star chart that finds routes, and ranks from Unlisted to Apex.
+- Ten flying lessons that end when you have done the thing.
+- Start and end screens, About and quit dialogs, and careers that are saved each time you berth or trade.
+- Settings for display, sound, controls and difficulty, with the resolutions of Apple displays from 14 to 32 inches and of
+  34 and 38 inch ultrawides.
+- A 3D picture that shrinks when needed to hold 60 frames per second, while text stays sharp.
+- Ships, a station, sounds and music that all come from the scripts in `tools/`.
+- `tools/package.sh`, which builds `dist/Apex.app`, and a project page with help.
+
+[Unreleased]: https://github.com/HendrikReh/Apex/compare/4d9c376...main
+[0.1.0]: https://github.com/HendrikReh/Apex/tree/4d9c376

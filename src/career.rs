@@ -1,10 +1,12 @@
 //! The player's life so far: purse, hold, ship and record. This is what gets saved.
 
 use crate::{
+    folk::VISITORS,
     galaxy::{BASE_RANGE, Galaxy, HOME},
-    market::{Counter, GOODS, Shift, shift},
+    market::{CAPTIVES, Counter, GLASS, GOODS, ICE, LAWLESS, Shift, UNSTAMPED, shift},
+    work::Job,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{fs, io, path::PathBuf};
 
 pub const SAVE_VERSION: u32 = 1;
@@ -51,6 +53,29 @@ pub struct Record {
     pub profit: i64,
     pub crates_sold: u32,
     pub visited: Vec<usize>,
+    /// Finished jobs, and what they and the convoys brought in.
+    #[serde(default)]
+    pub jobs: u32,
+    #[serde(default)]
+    pub earned: i64,
+    /// Haulers seen safely home, haulers robbed, captives set free.
+    #[serde(default)]
+    pub guarded: u32,
+    #[serde(default)]
+    pub robbed: u32,
+    #[serde(default)]
+    pub freed: u32,
+}
+
+/// Saves from before a good existed have a shorter list. The missing crates were never there.
+fn padded<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default + Copy, const N: usize>(from: D) -> Result<[T; N], D::Error> {
+    let list = Vec::<T>::deserialize(from)?;
+    if list.len() > N {
+        return Err(serde::de::Error::invalid_length(list.len(), &"no more goods than there are"));
+    }
+    let mut out = [T::default(); N];
+    out[..list.len()].copy_from_slice(&list);
+    Ok(out)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -62,13 +87,37 @@ pub struct Career {
     pub day: f32,
     pub fuel: f32,
     pub hull: f32,
+    #[serde(deserialize_with = "padded")]
     pub hold: [u32; GOODS.len()],
     /// Total paid for what is in the hold, per good.
+    #[serde(deserialize_with = "padded")]
     paid: [i64; GOODS.len()],
     fittings: [u8; 6],
     pub shifts: Vec<Shift>,
     pub record: Record,
     pub trained: bool,
+    /// What somebody would pay a headhunter to bring the player in.
+    #[serde(default)]
+    pub price: i64,
+    /// How much is known about each kind of visitor, 0 to 3. Older saves know nothing, which is right.
+    #[serde(default)]
+    pub known: [u8; 3],
+    #[serde(default)]
+    pub jobs: Vec<Job>,
+    /// Ids of jobs already taken from a board.
+    #[serde(default)]
+    pub taken: Vec<u64>,
+}
+
+/// From this price on a pilot counts as one of the raiders, and wardens stop asking questions.
+pub const OUTLAW: i64 = 2_000;
+
+/// The result of a boarding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    pub crates: u32,
+    pub fine: i64,
+    pub rescued: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +129,7 @@ pub enum Refusal {
     Fuel,
     Range,
     Fitted,
+    Unwanted,
 }
 
 impl Refusal {
@@ -92,6 +142,7 @@ impl Refusal {
             Self::Fuel => "Not enough fuel. Refuel at a station.",
             Self::Range => "Out of range of your drive.",
             Self::Fitted => "Already fitted as far as it goes.",
+            Self::Unwanted => "Nobody here takes money for people.",
         }
     }
 }
@@ -122,6 +173,10 @@ impl Career {
             shifts: Vec::new(),
             record: Record { visited: vec![HOME], ..Default::default() },
             trained: false,
+            price: 0,
+            known: [0; 3],
+            jobs: vec![],
+            taken: vec![],
         }
     }
 
@@ -142,12 +197,12 @@ impl Career {
         (self.hold[good] > 0).then(|| self.paid[good] / self.hold[good] as i64)
     }
     pub fn smuggling(&self) -> bool {
-        GOODS.iter().zip(self.hold).any(|(g, n)| g.illicit && n > 0)
+        GOODS.iter().zip(self.hold).any(|(g, n)| g.illicit() && n > 0)
     }
 
     pub fn score(&self) -> i64 {
         let r = &self.record;
-        r.profit.max(0) / 150 + r.raiders as i64 * 8 + r.jumps as i64 * 2 + r.visited.len() as i64 * 3 - 3
+        r.profit.max(0) / 150 + r.raiders as i64 * 8 + r.jumps as i64 * 2 + r.visited.len() as i64 * 3 - 3 + self.known.iter().map(|k| *k as i64).sum::<i64>() * 15 + r.earned / 150 + (r.jobs * 6 + r.guarded * 3 + r.robbed * 6 + r.freed * 5) as i64
     }
     pub fn rank(&self) -> &'static str {
         RANKS.iter().rev().find(|(need, _)| self.score() >= *need).map_or(RANKS[0].1, |r| r.1)
@@ -185,6 +240,9 @@ impl Career {
     pub fn sell(&mut self, galaxy: &Galaxy, good: usize) -> Result<i64, Refusal> {
         let cost = self.cost(good).ok_or(Refusal::NothingToSell)?;
         let counter = Counter { system: &galaxy.systems[self.system], index: self.system, day: self.day };
+        if !counter.takes(good) {
+            return Err(Refusal::Unwanted);
+        }
         let price = counter.bid(good, &self.shifts);
         self.credits += price;
         self.hold[good] -= 1;
@@ -204,17 +262,112 @@ impl Career {
         Ok(())
     }
 
-    /// Wardens take every illicit crate and a fine, but never the last credit.
-    pub fn confiscate(&mut self) -> i64 {
-        let mut crates = 0;
-        for (k, g) in GOODS.iter().enumerate().filter(|(_, g)| g.illicit) {
-            debug_assert!(g.illicit);
-            crates += std::mem::take(&mut self.hold[k]) as i64;
+    /// What a smuggler wants for one unstamped crate out here.
+    pub fn whisper(&self, galaxy: &Galaxy) -> i64 {
+        let counter = Counter { system: &galaxy.systems[self.system], index: self.system, day: self.day };
+        counter.ask(UNSTAMPED, &self.shifts) * 3 / 4
+    }
+    pub fn deal(&mut self, galaxy: &Galaxy) -> Result<i64, Refusal> {
+        let price = self.whisper(galaxy);
+        if self.loaded() >= self.space() {
+            return Err(Refusal::Space);
+        }
+        if self.credits < price {
+            return Err(Refusal::Credits);
+        }
+        self.credits -= price;
+        self.hold[UNSTAMPED] += 1;
+        self.paid[UNSTAMPED] += price;
+        Ok(price)
+    }
+
+    /// The Coil's bargain: one crate of ice for one of glass, in the same space.
+    pub fn barter(&mut self) -> bool {
+        let Some(cost) = self.cost(ICE) else { return false };
+        self.hold[ICE] -= 1;
+        self.paid[ICE] = if self.hold[ICE] == 0 { 0 } else { self.paid[ICE] - cost };
+        self.hold[GLASS] += 1;
+        true
+    }
+
+    /// Buys back the writ, so that nobody has a reason to come looking.
+    pub fn settle(&mut self) -> Result<(), Refusal> {
+        if self.credits < self.price {
+            return Err(Refusal::Credits);
+        }
+        self.credits -= std::mem::take(&mut self.price);
+        Ok(())
+    }
+
+    /// Learns the next thing about a kind of visitor. `None` when there is nothing left to learn.
+    pub fn study(&mut self, kind: usize) -> Option<&'static str> {
+        let line = VISITORS[kind].learned.get(self.known[kind] as usize)?;
+        self.known[kind] += 1;
+        Some(line)
+    }
+
+    /// Adds to the price on the player's head. Where there are no wardens, hardly anyone gets to tell.
+    pub fn crime(&mut self, price: i64, order: f32) {
+        self.price += if order < LAWLESS { price / 4 } else { price };
+    }
+    pub fn outlaw(&self) -> bool {
+        self.price >= OUTLAW
+    }
+
+    /// The fine a search would end in. People picked out of a wreck are no crime.
+    pub fn exposure(&self) -> i64 {
+        GOODS.iter().enumerate().filter(|(k, _)| *k != CAPTIVES || self.paid[*k] > 0).map(|(k, g)| g.fine * self.hold[k] as i64).sum()
+    }
+
+    /// What wardens find when they come aboard. They take it all, and what the purse cannot pay becomes a price.
+    pub fn searched(&mut self) -> Search {
+        let mut found = Search::default();
+        for (k, g) in GOODS.iter().enumerate().filter(|(_, g)| g.illicit()) {
+            let rescued = k == CAPTIVES && self.paid[k] == 0;
+            let n = std::mem::take(&mut self.hold[k]);
+            self.paid[k] = 0;
+            if rescued {
+                // Picked up out of a wreck, not bought.
+                found.rescued = n;
+                self.record.freed += n;
+            } else {
+                found.crates += n;
+                found.fine += g.fine * n as i64;
+            }
+        }
+        let paid = found.fine.min(self.credits);
+        self.credits -= paid;
+        self.price += found.fine - paid;
+        found
+    }
+
+    /// Opens the hold and lets everyone walk out. Counts for something with the people who put prices on heads.
+    pub fn set_free(&mut self) -> u32 {
+        let n = std::mem::take(&mut self.hold[CAPTIVES]);
+        self.paid[CAPTIVES] = 0;
+        self.record.freed += n;
+        self.price = (self.price - 500 * n as i64).max(0);
+        self.credits += 120 * n as i64;
+        n
+    }
+
+    /// Berthing while wanted means giving yourself up: the hold is searched, and the price is paid as far as the purse goes.
+    pub fn surrender(&mut self) -> i64 {
+        self.searched();
+        let paid = self.price.min(self.credits);
+        self.credits -= paid;
+        self.price -= paid;
+        paid
+    }
+
+    /// Everything illicit that can go out of the airlock. People cannot.
+    pub fn dump(&mut self) -> Vec<usize> {
+        let mut out = vec![];
+        for k in (0..GOODS.len()).filter(|k| GOODS[*k].illicit() && *k != CAPTIVES) {
+            out.extend(std::iter::repeat_n(k, std::mem::take(&mut self.hold[k]) as usize));
             self.paid[k] = 0;
         }
-        let fine = (crates * 350).min(self.credits);
-        self.credits -= fine;
-        fine
+        out
     }
 
     pub fn fit(&mut self, f: Fitting) -> Result<(), Refusal> {
@@ -315,11 +468,103 @@ impl Career {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::market::HUSHDUST;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("apex-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// The player's own save from before there were writs and visitors has to go on working.
+    #[test]
+    fn saves_from_before_the_visitors_still_load() {
+        let mut old = serde_json::to_value(Career::new(3)).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        for new in ["price", "known", "jobs", "taken"] {
+            assert!(fields.remove(new).is_some(), "{new}");
+        }
+        for new in ["jobs", "earned", "guarded", "robbed", "freed"] {
+            assert!(fields["record"].as_object_mut().unwrap().remove(new).is_some(), "{new}");
+        }
+        // There were twelve goods then.
+        for list in ["hold", "paid"] {
+            fields[list].as_array_mut().unwrap().truncate(12);
+        }
+        fields["hold"][11] = 2.into();
+        let c: Career = serde_json::from_value(old).unwrap();
+        assert_eq!((c.price, c.known, c.jobs.len()), (0, [0; 3], 0));
+        assert_eq!((c.hold[11], c.loaded()), (2, 2));
+    }
+
+    /// Run by hand with APEX_OLD_SAVE set to a copy of a real save.
+    #[test]
+    fn a_real_save_still_loads() {
+        let Some(path) = std::env::var_os("APEX_OLD_SAVE") else { return };
+        let c: Career = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        println!("{} credits, system {}, day {}, {} crates, {}", c.credits, c.system, c.day, c.loaded(), c.rank());
+        assert!(c.version == SAVE_VERSION && c.system < SYSTEMS);
+    }
+
+    #[test]
+    fn a_boarding_takes_the_contraband_and_leaves_the_rest() {
+        let mut c = Career::new(1);
+        (c.hold[1], c.hold[HUSHDUST], c.credits) = (4, 2, 500);
+        assert_eq!(c.searched(), Search { crates: 2, fine: 900, rescued: 0 });
+        assert_eq!((c.loaded(), c.hold[1], c.credits, c.price), (4, 4, 0, 400));
+        assert_eq!(c.searched(), Search::default());
+    }
+
+    #[test]
+    fn rescued_captives_are_no_crime_but_bought_ones_are() {
+        let mut c = Career::new(1);
+        c.scoop(CAPTIVES).unwrap();
+        assert_eq!(c.exposure(), 0);
+        assert_eq!(c.searched(), Search { crates: 0, fine: 0, rescued: 1 });
+        (c.hold[CAPTIVES], c.paid[CAPTIVES]) = (1, 1_500);
+        assert_eq!(c.exposure(), 2_000);
+        assert_eq!(c.searched().fine, 2_000);
+    }
+
+    #[test]
+    fn captives_can_be_set_free_but_never_thrown_out() {
+        let mut c = Career::new(1);
+        (c.hold[CAPTIVES], c.hold[UNSTAMPED], c.price) = (2, 3, 1_200);
+        assert_eq!(c.dump(), vec![UNSTAMPED; 3]);
+        assert_eq!((c.hold[CAPTIVES], c.set_free(), c.price, c.record.freed), (2, 2, 200, 2));
+    }
+
+    #[test]
+    fn giving_up_settles_as_much_as_the_purse_holds() {
+        let mut c = Career::new(1);
+        c.price = 1_000;
+        assert_eq!((c.surrender(), c.credits, c.price), (600, 0, 400));
+    }
+
+    #[test]
+    fn visitors_give_up_three_things_and_no_more() {
+        let mut c = Career::new(1);
+        let lines: Vec<_> = std::iter::from_fn(|| c.study(2)).collect();
+        assert_eq!((lines.len(), c.known), (3, [0, 0, 3]));
+    }
+
+    #[test]
+    fn the_coil_swaps_ice_for_glass() {
+        let g = Galaxy::new(1, 40);
+        let mut c = Career::new(1);
+        assert!(!c.barter());
+        c.buy(&g, ICE).unwrap();
+        assert!(c.barter());
+        assert_eq!((c.hold[ICE], c.hold[GLASS], c.loaded()), (0, 1, 1));
+    }
+
+    #[test]
+    fn a_writ_can_be_bought_back_but_not_on_credit() {
+        let mut c = Career::new(1);
+        c.price = 700;
+        assert_eq!(c.settle(), Err(Refusal::Credits));
+        c.credits = 1_000;
+        assert_eq!((c.settle(), c.credits, c.price), (Ok(()), 300, 0));
     }
 
     #[test]

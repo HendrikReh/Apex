@@ -1,18 +1,21 @@
 # Apex
 
-**[Project page](https://hendrikreh.github.io/Apex/)** · **[Controls and help](https://hendrikreh.github.io/Apex/help.html)**
+**[Project page](https://hendrikreh.github.io/Apex/)** · **[Controls and help](https://hendrikreh.github.io/Apex/help.html)** · **[Changelog](CHANGELOG.md)**
 
 An open-ended space trading and combat game for Apple silicon Macs, written in Rust with [Bevy](https://bevy.org) 0.20.
 
-You start with a lopsided little hauler, 600 credits and room for sixteen crates. Buy low, jump, sell high, and keep the
-raiders off your back. The Sallow Drift has 240 star systems, and every new career draws a new one. Your name climbs from
-Unlisted to Apex, and from the top you may retire.
+You start with a blunt little delta, 600 credits and room for sixteen crates. Buy low, jump, sell high, and keep the
+raiders off your back. Or take a job: hunt raiders by name, guard convoys, hire out your guns, smuggle, or rob the haulers
+yourself and live with the price on your head. The Sallow Drift has 240 star systems, and every new career draws a new one.
+Your name climbs from Unlisted to Apex, and from the top you may retire.
 
 [![A Saltwing chases a raider past the green lamps of an approach lane](pages/assets/fight.webp)](https://hendrikreh.github.io/Apex/)
 
 | Market | Star chart |
 | --- | --- |
-| ![Prices and stock of twelve goods at the station Underlamp](pages/assets/market.webp) | ![Map of the systems around Underlamp with a course in two jumps](pages/assets/chart.webp) |
+| ![Prices and stock of eleven goods at the station Underlamp](pages/assets/market.webp) | ![Map of the systems around Underlamp with a course in two jumps](pages/assets/chart.webp) |
+| **Jobs** | **A patrol comes aboard** |
+| ![Escorts and contracts for the military on the job board](pages/assets/jobs.webp) | ![A patrol ship beside the player's ship](pages/assets/boarding.webp) |
 | **First flight** | **Station** |
 | ![The first of ten flying lessons: turn the ship](pages/assets/lesson.webp) | ![A Spindle station in front of a blue planet](pages/assets/flight.webp) |
 
@@ -53,6 +56,8 @@ career you start there is yours to keep.
 | T or right mouse button | Target |
 | M, J | Star chart, jump |
 | B | Berthing pilot, if you have hired one |
+| G | Deal with a smuggler, bribe a patrol, demand a hauler's cargo |
+| C | Throw contraband out of the airlock |
 | V | Cockpit view |
 | Esc | Pause |
 | Cmd and comma | Settings |
@@ -69,16 +74,20 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | --- | --- |
 | `src/galaxy.rs`, `src/market.rs` | The star systems, their names and economies; goods and prices |
 | `src/career.rs` | Purse, hold, ranks, upgrades and the save file |
+| `src/folk.rs` | Who is out there, who fights whom, and what can be learnt about the visitors |
+| `src/work.rs`, `src/duty.rs` | The job board; boardings, convoys, bounties and robbery in flight |
 | `src/flight.rs`, `src/play.rs` | How ships move, aim and think; combat, docking and jumps |
 | `src/tutor.rs` | The ten lessons |
+| `src/solid.rs` | What a ship can bump into at a station |
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Station and rocks; star, planet and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
 | `src/ui.rs`, `src/about.rs` | Every screen and dialog |
 | `src/sound.rs` | Effects placed in space, and music that follows the danger |
 | `src/dev.rs` | Test pictures, films and automatic flights |
 | `assets/shaders/` | Planets, sky, star, hulls and explosions |
-| `tools/build_models.py`, `tools/build_audio.py` | Models; sounds and music |
+| `tools/build_models.py`, `tools/stations.py`, `tools/build_audio.py` | Ships and other models; stations; sounds and music |
 | `tools/pages.sh` | Takes the pictures and the film for the project page (needs ffmpeg and ImageMagick) |
+| `AGENTS.md` | Rules and facts for coding agents. `CLAUDE.md` only imports it |
 | `pages/` | Project page and help. GitHub publishes it after a push to `main` that changes it |
 
 `cargo run --release` starts the game from the source. The scripts for models and audio run inside Blender 5.3:
@@ -104,7 +113,8 @@ The game can also look at itself without opening a window. This saves a picture 
 APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
 ```
 
-`APEX_VIEW=ui-learn` goes through all ten lessons, and `ui-tour` buys, launches, jumps, docks and sells. All options are
+`APEX_VIEW=ui-learn` goes through all ten lessons, `ui-tour` buys, launches, jumps, docks and sells, and `ui-board`,
+`ui-escort`, `ui-bounty` and `ui-rob` play out a boarding, an escort, a bounty and a robbery. All options are
 listed at the top of `src/dev.rs`. These runs never touch your saved career.
 
 ## Licence
@@ -114,6 +124,6 @@ listed at the top of `src/dev.rs`. These runs never touch your saved career.
 changes, as long as nobody makes money with it. Pass the licence and its "Required Notice" line on with every copy. This
 covers everything in this repository: code, models, pictures, sounds, music and texts.
 
-Bevy and the other libraries the build downloads have their own licences. The files `AGENTS.md` and `CLAUDE.md` and the
-folders `.agents`, `.beads`, `.codex` and `.cursor` come from the issue tracker
+Bevy and the other libraries the build downloads have their own licences. The marked sections at the end of
+`AGENTS.md` and the folders `.agents`, `.beads`, `.codex` and `.cursor` come from the issue tracker
 [Beads](https://github.com/gastownhall/beads) and are under its MIT licence.

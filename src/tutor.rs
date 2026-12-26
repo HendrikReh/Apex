@@ -4,7 +4,8 @@ use bevy::prelude::*;
 
 use crate::{
     flight::Mind,
-    play::{Course, Deed, Hands, Life, Player, Screen, Side, Sparks, Target, Traffic, spawn_ship},
+    play::{Course, Deed, Hands, Life, Player, Screen, Sparks, Target, Traffic, spawn_ship},
+    folk::Side,
     scene::Models,
 };
 

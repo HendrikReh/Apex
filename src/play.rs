@@ -1,15 +1,18 @@
 //! Flying: the player's hands, everyone else's minds, shots, wrecks, salvage, berthing and jumping.
 
-use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
+use bevy::{gltf::GltfMaterialName, input::mouse::AccumulatedMouseMotion, prelude::*};
 
 use crate::{
     effects::{Ball, Blast, Flame, explode, lathe, ripple},
     career::{Career, Fitting, Refusal},
-    flight::{self, BURR, Berth, DRAYMAN, Foe, Handling, LANE, LANTERN, Mind, Motion, SALTWING, Stick},
+    duty::{self, Check, Down, Errand, Quarry, Ward},
+    flight::{self, BURR, Berth, COIL, DRAYMAN, Foe, Handling, LANE, LANTERN, MOTH, Mind, Motion, RAMPART, REEDS, SALTWING, SHARD, SNARE, Stick},
+    folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
     galaxy::Rng,
-    market::GOODS,
+    market::{CAPTIVES, GOODS, ICE, LAWLESS},
     scene::{Arrive, Drift, FOV, MainCamera, Models, Plated, Rock, STATION},
     settings::Settings,
+    solid,
     sky::Local as InSystem,
 };
 
@@ -26,14 +29,6 @@ pub enum Screen {
     Flight,
     Docked,
     Over,
-}
-
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Side {
-    Player,
-    Raider,
-    Warden,
-    Hauler,
 }
 
 #[derive(Component)]
@@ -56,7 +51,7 @@ pub struct Ship {
     reload: f32,
     rest: f32,
     skill: f32,
-    struck_by: Option<Side>,
+    pub struck_by: Option<Side>,
 }
 
 #[derive(Component)]
@@ -70,6 +65,10 @@ pub struct Shot {
 /// A drifting crate, free to whoever scoops it.
 #[derive(Component)]
 pub struct Pod(pub usize);
+
+/// Thrown out on purpose.
+#[derive(Component)]
+pub struct Shunned;
 
 #[derive(Component)]
 pub struct Plume;
@@ -118,23 +117,79 @@ pub struct Course {
 /// What is going on around the player in this system.
 #[derive(Resource)]
 pub struct Traffic {
-    rng: Rng,
-    clock: f32,
-    raid_in: f32,
+    pub rng: Rng,
+    pub clock: f32,
+    pub raid_in: f32,
     raids: u32,
-    hauler_in: f32,
+    pub hauler_in: f32,
     /// Shot at the wrong people. Wardens will not forget until you leave.
     pub wanted: bool,
-    scanned: bool,
+    /// The patrol and the player's hold.
+    pub check: Check,
+    /// For test runs: the patrol always wants a look.
+    pub nosy: bool,
+    /// Crates on their way out of the airlock.
+    pub jetsam: Vec<usize>,
+    /// Fewest raiders the next raid may bring, because somebody's job depends on it.
+    pub least: u32,
+    /// Has been told how to rob a hauler.
+    pub hinted: bool,
+    /// Raiders take the player for one of theirs.
+    kin: bool,
+    /// Has fired on a lawful ship during this visit.
+    fired: bool,
+    strays: u32,
     pub berth: BerthState,
     pub calm: bool,
+    /// Seconds until each of these turns up, or never.
+    hunter_in: f32,
+    smuggler_in: f32,
+    muster_in: f32,
+    visitor_in: f32,
+    /// A headhunter is here, and it is about the player.
+    writ: bool,
+    /// Crates the smuggler has left, and whether the offer has been made.
+    stock: u32,
+    offered: bool,
+    /// How warm the player's ship looks from outside. The Shard comes for anything above `WARM`.
+    warmth: f32,
+    felt: bool,
+    /// Seconds spent watching a visitor, and whether this visit has taught anything yet.
+    pub watched: f32,
+    learned: bool,
+    /// Seconds spent lying still among the Reeds.
+    still: f32,
+    gift: bool,
+}
+
+const WARM: f32 = 0.30;
+/// How long a visitor has to be kept in sight before something about it becomes clear.
+pub const STUDY: f32 = 10.0;
+const STUDY_RANGE: f32 = 1300.0;
+
+impl Traffic {
+    pub fn quarrel(&self) -> Quarrel {
+        Quarrel { wanted: self.wanted, writ: self.writ, warm: self.warmth > WARM, kin: self.kin }
+    }
+    /// Told to hold still by a patrol.
+    pub fn stopped(&self) -> bool {
+        matches!(self.check, Check::Hailed { .. } | Check::Aboard { .. })
+    }
+    /// For test runs: everyone who could turn up does so now, one after the other.
+    pub fn hurry(&mut self) {
+        (self.smuggler_in, self.visitor_in, self.muster_in, self.hunter_in) = (0.5, 1.5, 6.0, 9.0);
+    }
+    /// 0 to 1 while there is something to find out, `None` when this visit has given all it will.
+    pub fn insight(&self, known: u8) -> Option<f32> {
+        (!self.learned && known < 3).then_some((self.watched / STUDY).min(1.0))
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BerthState(pub Berth);
 
 impl Default for Traffic {
     fn default() -> Self {
-        Self { rng: Rng::new(1), clock: 0.0, raid_in: 20.0, raids: 0, hauler_in: 3.0, wanted: false, scanned: false, berth: BerthState(Berth::Away), calm: false }
+        Self { rng: Rng::new(1), clock: 0.0, raid_in: 20.0, raids: 0, hauler_in: 3.0, wanted: false, check: Check::Unseen, nosy: false, jetsam: vec![], least: 0, hinted: false, kin: false, fired: false, strays: 0, berth: BerthState(Berth::Away), calm: false, hunter_in: f32::MAX, smuggler_in: f32::MAX, muster_in: f32::MAX, visitor_in: f32::MAX, writ: false, stock: 3, offered: false, warmth: 0.0, felt: false, watched: 0.0, learned: false, still: 0.0, gift: false }
     }
 }
 
@@ -161,7 +216,7 @@ pub enum Cue {
 #[derive(Message, Clone)]
 pub struct Note(pub String);
 
-fn note(out: &mut MessageWriter<Note>, text: impl Into<String>) {
+pub fn note(out: &mut MessageWriter<Note>, text: impl Into<String>) {
     out.write(Note(text.into()));
 }
 
@@ -182,12 +237,14 @@ pub struct Sparks {
     ours: Handle<StandardMaterial>,
     theirs: Handle<StandardMaterial>,
     lawful: Handle<StandardMaterial>,
+    strange: Handle<StandardMaterial>,
     chip: Handle<Mesh>,
     hot: Handle<StandardMaterial>,
     plume: Handle<Mesh>,
     blue: Handle<Flame>,
     ember: Handle<Flame>,
     teal: Handle<Flame>,
+    amber: Handle<Flame>,
 }
 
 pub struct PlayPlugin;
@@ -208,20 +265,20 @@ impl Plugin for PlayPlugin {
             .add_systems(
                 Update,
                 (
-                    (player_input, pilots, fly, bump, guns, shots, tend_ships, reap).chain(),
-                    (pods, traffic, scan, berthing, leap, chase_camera).chain(),
+                    (player_input, visitors, pilots, fly, bump, guns, shots, tend_ships, reap).chain(),
+                    (pods, (traffic, duty::muster_up, duty::toughen, duty::convoy, duty::settle).chain(), (duty::patrol, jettison, deals, duty::rob).chain(), study, berthing, leap, chase_camera).chain(),
                 )
                     .chain()
                     .run_if(in_state(Screen::Flight)),
             )
-            .add_systems(Update, (plumes, sparks));
+            .add_systems(Update, (plumes, nozzles, sparks));
     }
 }
 
 fn load_sparks(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut flames: ResMut<Assets<Flame>>) {
     let mut glow = |r: f32, g: f32, b: f32| materials.add(StandardMaterial { base_color: Color::BLACK, emissive: LinearRgba::rgb(r, g, b), ..default() });
     let (ours, theirs, lawful) = (glow(60.0, 26.0, 5.0), glow(70.0, 5.0, 3.0), glow(4.0, 60.0, 42.0));
-    let hot = glow(48.0, 17.0, 4.0);
+    let (hot, strange) = (glow(48.0, 17.0, 4.0), glow(58.0, 44.0, 66.0));
     let mut flame = |r: f32, g: f32, b: f32| flames.add(Flame { colour: Vec4::new(r, g, b, 1.0) });
     commands.insert_resource(Sparks {
         bolt: meshes.add(Capsule3d::new(0.10, 9.0).mesh().build().rotated_by(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))),
@@ -230,23 +287,28 @@ fn load_sparks(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mat
         blue: flame(1.6, 4.4, 9.0),
         ember: flame(9.0, 2.2, 0.6),
         teal: flame(0.8, 7.0, 5.0),
+        amber: flame(8.0, 4.4, 0.9),
         ours,
         theirs,
         lawful,
+        strange,
         hot,
     });
 }
 
 // --- ships ------------------------------------------------------------------
 
-const SALTWING_GUNS: [Vec3; 2] = [Vec3::new(0.55, -0.62, -5.4), Vec3::new(-0.75, -0.62, -5.4)];
+const SALTWING_GUNS: [Vec3; 2] = [Vec3::new(1.86, -0.48, -5.2), Vec3::new(-1.86, -0.48, -5.2)];
+const SNARE_GUNS: [Vec3; 2] = [Vec3::new(1.66, -0.44, -5.9), Vec3::new(-1.66, -0.44, -5.9)];
+const RAMPART_GUNS: [Vec3; 4] = [Vec3::new(3.05, -0.60, -6.9), Vec3::new(-3.05, -0.92, -6.9), Vec3::new(3.05, -0.92, -6.9), Vec3::new(-3.05, -0.60, -6.9)];
+const SHARD_GUNS: [Vec3; 1] = [Vec3::new(0.0, 0.0, -4.2)];
 const BURR_GUNS: [Vec3; 1] = [Vec3::new(0.0, 0.0, -3.0)];
 const LANTERN_GUNS: [Vec3; 2] = [Vec3::new(1.45, -0.5, -6.6), Vec3::new(-1.45, -0.5, -6.6)];
 
 pub fn spawn_ship(commands: &mut Commands, models: &Models, fx: &Sparks, side: Side, at: Transform, velocity: Vec3, life: Option<&Career>, skill: f32) -> Entity {
     // Engine nozzles: position and radius.
     let (model, handling, nozzles, flame): (_, Handling, Vec<(Vec3, f32)>, _) = match side {
-        Side::Player => (&models.saltwing, SALTWING, vec![(Vec3::new(-0.62, 0.0, 6.0), 0.62), (Vec3::new(0.78, -0.05, 5.7), 0.43), (Vec3::new(4.25, 0.15, 4.9), 0.35)], &fx.blue),
+        Side::Player => (&models.saltwing, SALTWING, vec![(Vec3::new(-0.95, 0.12, 5.62), 0.52), (Vec3::new(0.95, 0.12, 5.62), 0.52), (Vec3::new(-1.62, 0.95, 5.5), 0.30), (Vec3::new(1.62, 0.95, 5.64), 0.39)], &fx.blue),
         Side::Raider => {
             let mut n = vec![(Vec3::new(0.0, 0.0, 2.7), 0.5)];
             n.extend((0..3).map(|k| {
@@ -262,6 +324,13 @@ pub fn spawn_ship(commands: &mut Commands, models: &Models, fx: &Sparks, side: S
             (0..5).map(|k| std::f32::consts::TAU * k as f32 / 5.0 + 0.3).map(|a| (Vec3::new(a.cos() * 1.55, a.sin() * 1.55, 14.4), 0.6)).collect(),
             &fx.blue,
         ),
+        Side::Hunter => (&models.snare, SNARE, vec![(Vec3::new(-0.72, 0.02, 5.44), 0.50), (Vec3::new(0.72, 0.02, 5.44), 0.50)], &fx.amber),
+        Side::Smuggler => (&models.moth, MOTH, (0..4).map(|k| (Vec3::new(-0.84 + k as f32 * 0.56, 0.02, 3.62), 0.22)).collect(), &fx.blue),
+        Side::Muster => (&models.rampart, RAMPART, [(0.82, 0.62), (-0.82, 0.62), (0.82, -0.62), (-0.82, -0.62)].map(|(x, y)| (Vec3::new(x, y, 8.1), 0.55)).to_vec(), &fx.blue),
+        // Whatever moves these, it is not fire.
+        Side::Reeds => (&models.reeds, REEDS, vec![], &fx.teal),
+        Side::Coil => (&models.coil, COIL, vec![], &fx.teal),
+        Side::Shard => (&models.shard, SHARD, vec![], &fx.teal),
     };
     let fitted = |f| life.map_or(0, |l| l.fitted(f)) as f32;
     let (hull_max, shield_max, radius, damage, reload, muzzles): (f32, f32, f32, f32, f32, &'static [Vec3]) = match side {
@@ -269,6 +338,12 @@ pub fn spawn_ship(commands: &mut Commands, models: &Models, fx: &Sparks, side: S
         Side::Raider => (52.0, 26.0 + 30.0 * skill, 4.4, 5.0 + 3.0 * skill, 0.26, &BURR_GUNS),
         Side::Warden => (130.0, 120.0, 5.5, 10.0, 0.18, &LANTERN_GUNS),
         Side::Hauler => (260.0, 60.0, 13.0, 0.0, 1.0, &[]),
+        Side::Hunter => (105.0, 90.0 + 60.0 * skill, 5.2, 7.0 + 3.0 * skill, 0.17, &SNARE_GUNS),
+        Side::Smuggler => (85.0, 90.0, 5.6, 0.0, 1.0, &[]),
+        Side::Muster => (420.0, 260.0, 8.5, 12.0, 0.15, &RAMPART_GUNS),
+        Side::Reeds => (60.0, 0.0, 5.0, 0.0, 1.0, &[]),
+        Side::Coil => (500.0, 0.0, 5.0, 0.0, 1.0, &[]),
+        Side::Shard => (62.0, 70.0, 4.8, 6.0 + 2.0 * skill, 0.24, &SHARD_GUNS),
     };
     let ship = Ship {
         hull: hull_max * life.map_or(1.0, |l| l.hull),
@@ -287,7 +362,7 @@ pub fn spawn_ship(commands: &mut Commands, models: &Models, fx: &Sparks, side: S
         skill,
         struck_by: None,
     };
-    let mut spawned = commands.spawn((side, ship, handling, Stick::default(), Motion { velocity, spin: Vec3::ZERO }, WorldAssetRoot(model.clone()), Plated(if side == Side::Hauler { 2.4 } else { 1.0 }), at));
+    let mut spawned = commands.spawn((side, ship, handling, Stick::default(), Motion { velocity, spin: Vec3::ZERO }, WorldAssetRoot(model.clone()), Plated(match side { Side::Hauler => 2.4, Side::Muster => 1.5, _ => 1.0 }), at));
     spawned.with_children(|p| {
         for (at, r) in nozzles {
             p.spawn((Plume, Mesh3d(fx.plume.clone()), MeshMaterial3d(flame.clone()), bevy::light::NotShadowCaster, Transform::from_translation(at).with_scale(Vec3::new(r, r, 0.01))));
@@ -329,7 +404,15 @@ fn launch(
 
 fn fresh_traffic(life: &Career, drift: &Drift, calm: bool) -> Traffic {
     let mut rng = Rng::new(drift.0.systems[life.system].seed ^ (life.day * 100.0) as u64 ^ life.record.jumps as u64);
-    Traffic { raid_in: rng.range(9.0, 24.0), hauler_in: rng.range(1.0, 5.0), rng, calm, ..default() }
+    let system = &drift.0.systems[life.system];
+    let mut due = |chance: f32, from: f32, to: f32| if !calm && rng.unit() < chance { rng.range(from, to) } else { f32::MAX };
+    let guest = haunt(&drift.0, life.system);
+    // The higher the price, the likelier that somebody has done the sums.
+    let hunter_in = due(if life.price >= WORTH_IT { (0.25 + life.price as f32 / 3000.0).min(0.85) } else { 0.0 }, 30.0, 100.0);
+    let smuggler_in = due(if system.order < 0.75 { 0.45 } else { 0.12 }, 14.0, 60.0);
+    let muster_in = due(if guest == Some(2) { 0.6 } else if system.order > 0.6 { 0.3 } else { 0.05 }, 2.0, 30.0);
+    let visitor_in = due(if guest.is_some() { 0.75 } else { 0.0 }, 8.0, 35.0);
+    Traffic { raid_in: rng.range(9.0, 24.0), hauler_in: rng.range(1.0, 5.0), rng, calm, hunter_in, smuggler_in, muster_in, visitor_in, wanted: life.outlaw() && system.order > 0.45, kin: life.outlaw(), ..default() }
 }
 
 fn clear_flight(mut commands: Commands, gone: Query<Entity, Or<(With<Ship>, With<Shot>, With<Pod>)>>) {
@@ -355,8 +438,8 @@ fn player_input(
     drift: Res<Drift>,
     mut player: Query<(&Transform, &mut Stick), With<Player>>,
     others: Query<(Entity, &Transform, &Side), Without<Player>>,
-    mut notes: MessageWriter<Note>,
-    mut cues: MessageWriter<Cue>,
+    traffic: Res<Traffic>,
+    (mut notes, mut cues): (MessageWriter<Note>, MessageWriter<Cue>),
 ) {
     let Ok((at, mut stick)) = player.single_mut() else { return };
     let dt = time.delta_secs();
@@ -398,7 +481,7 @@ fn player_input(
             .iter()
             .map(|(e, t, side)| {
                 let gap = t.translation - at.translation;
-                (e, at.forward().angle_between(gap) - if *side == Side::Raider { 0.6 } else { 0.0 })
+                (e, at.forward().angle_between(gap) - if enemies(*side, Side::Player, traffic.quarrel()) { 0.6 } else { 0.0 })
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|t| t.0);
@@ -432,35 +515,38 @@ fn player_input(
     }
 }
 
-fn enemies(a: Side, b: Side, wanted: bool) -> bool {
-    use Side::*;
-    match (a, b) {
-        (Raider, Player | Warden | Hauler) | (Player | Warden | Hauler, Raider) => true,
-        (Warden, Player) | (Player, Warden) => wanted,
-        _ => false,
-    }
-}
-
-fn pilots(time: Res<Time>, traffic: Res<Traffic>, mut ships: Query<(Entity, &Transform, &Motion, &Side, &Ship, Option<&mut Mind>, &mut Stick)>) {
+fn pilots(time: Res<Time>, traffic: Res<Traffic>, mut ships: Query<(Entity, &Transform, &Motion, &Side, &Ship, Option<&mut Mind>, &mut Stick, Option<&Errand>)>) {
     let dt = time.delta_secs();
+    let quarrel = traffic.quarrel();
     let seen: Vec<_> = ships.iter().map(|(e, t, m, s, ..)| (e, t.translation, m.velocity, *s)).collect();
-    for (me, at, motion, side, ship, mind, mut stick) in &mut ships {
+    for (me, at, motion, side, ship, mind, mut stick, errand) in &mut ships {
         let Some(mut mind) = mind else { continue };
         let foe = seen
             .iter()
-            .filter(|(e, _, _, s)| *e != me && enemies(*side, *s, traffic.wanted) && !(*side == Side::Raider && *s == Side::Warden && ship.struck_by != Some(Side::Warden)))
+            // Raiders pick on the weak. They leave anyone in a uniform alone until it shoots first.
+            .filter(|(e, _, _, s)| *e != me && enemies(*side, *s, quarrel) && !(*side == Side::Raider && matches!(s, Side::Warden | Side::Muster | Side::Hunter) && ship.struck_by != Some(*s)))
             .map(|f| (f, f.1.distance(at.translation)))
-            .filter(|(_, d)| *d < 5000.0 && *side != Side::Hauler)
+            // A smuggler only runs once the law is close.
+            .filter(|(_, d)| *d < if *side == Side::Smuggler { 1500.0 } else { 5000.0 } && !side.meek())
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(f, _)| Foe { at: f.1, velocity: f.2 });
-        // Only raiders lose their nerve.
-        let nerve = if *side == Side::Raider { ship.hull / ship.hull_max } else { 1.0 };
+        // Raiders lose their nerve. Smugglers never had any.
+        let nerve = match side { Side::Raider => ship.hull / ship.hull_max, Side::Smuggler => 0.0, _ => 1.0 };
+        let busy = foe.is_some();
         let (next, mut wish) = flight::think(*mind, at, motion, foe, nerve, ship.skill, SHOT_SPEED, dt);
         *mind = next;
+        if let (Some(errand), false) = (errand, busy) {
+            let far = at.translation.distance(errand.to) - errand.near;
+            let (turn, angle) = flight::steer(at, motion.spin, errand.to);
+            wish = match far {
+                f if f <= 0.0 => Stick::default(),
+                f => Stick { turn, throttle: if angle > 0.9 { 0.2 } else { (f / 260.0).clamp(0.12, 1.0) }, boost: f > 450.0 && angle < 0.3, ..default() },
+            };
+        }
         // Steer clear of the station.
         let gap = at.translation - STATION;
         let ahead = gap + motion.velocity * 2.5;
-        if *side != Side::Hauler && ahead.length() < 330.0 {
+        if !side.meek() && ahead.length() < 330.0 {
             wish.turn = flight::steer(at, motion.spin, at.translation + gap.normalize_or(Vec3::Y) * 1000.0).0;
             wish.fire = false;
         }
@@ -477,8 +563,9 @@ fn fly(time: Res<Time>, course: Res<Course>, mut ships: Query<(&mut Transform, &
     }
 }
 
-/// Rocks and the station are hard. The station is approximated by its axle and largest ring.
-fn bump(mut ships: Query<(&mut Transform, &mut Motion, &mut Ship, Has<Player>)>, rocks: Query<(&Transform, &Rock), Without<Ship>>, mut cues: MessageWriter<Cue>) {
+/// Rocks and the station are hard.
+fn bump(drift: Res<Drift>, life: Res<Life>, mut ships: Query<(&mut Transform, &mut Motion, &mut Ship, Has<Player>)>, rocks: Query<(&Transform, &Rock), Without<Ship>>, mut cues: MessageWriter<Cue>) {
+    let harbour = drift.0.systems[life.0.system].harbour();
     for (mut at, mut motion, mut ship, mine) in &mut ships {
         let mut push = None;
         for (rock, r) in &rocks {
@@ -488,17 +575,9 @@ fn bump(mut ships: Query<(&mut Transform, &mut Motion, &mut Ship, Has<Player>)>,
                 push = Some((gap.normalize_or(Vec3::Y), near - gap.length()));
             }
         }
-        let p = at.translation - STATION;
-        let axis = Vec3::new(p.x, p.y, 0.0);
-        if (-112.0..195.0).contains(&p.z) && axis.length() < 24.0 + ship.radius * 0.6 {
-            push = Some((axis.normalize_or(Vec3::Y), 24.0 + ship.radius * 0.6 - axis.length()));
-        }
-        for (z, major, minor) in [(-12.0, 104.0, 11.5), (108.0, 62.0, 10.0)] {
-            let hoop = axis.normalize_or(Vec3::X) * major + Vec3::Z * z;
-            let gap = p - hoop;
-            if gap.length() < minor + ship.radius * 0.6 {
-                push = Some((gap.normalize_or(Vec3::Y), minor + ship.radius * 0.6 - gap.length()));
-            }
+        let (out, gap) = solid::nearest(harbour, at.translation - STATION);
+        if gap < ship.radius * 0.6 {
+            push = Some((out, ship.radius * 0.6 - gap));
         }
         let Some((normal, depth)) = push else { continue };
         at.translation += normal * depth;
@@ -562,8 +641,9 @@ fn guns(
             }
         }
         let paint = match side {
-            Side::Raider => &fx.theirs,
-            Side::Warden => &fx.lawful,
+            Side::Raider | Side::Hunter => &fx.theirs,
+            Side::Warden | Side::Muster => &fx.lawful,
+            Side::Shard => &fx.strange,
             _ => &fx.ours,
         };
         commands.spawn((
@@ -590,9 +670,12 @@ fn shots(
     mut traffic: ResMut<Traffic>,
     mut shots: Query<(Entity, &mut Transform, &mut Shot), Without<Ship>>,
     mut ships: Query<(Entity, &Transform, &Motion, &Side, &mut Ship)>,
+    target: Res<Target>,
     (ball, mut blasts): (Res<Ball>, ResMut<Assets<Blast>>),
     rocks: Query<(&Transform, &Rock), (Without<Shot>, Without<Ship>)>,
     settings: Res<Settings>,
+    drift: Res<Drift>,
+    mut life: ResMut<Life>,
     mut cues: MessageWriter<Cue>,
     mut notes: MessageWriter<Note>,
 ) {
@@ -603,7 +686,8 @@ fn shots(
         at.translation = to;
         let mut first: Option<(f32, Vec3)> = None;
         for (who, ship_at, motion, side, mut ship) in &mut ships {
-            if *side == shot.side || (*side == Side::Hauler && shot.side == Side::Warden) || (*side == Side::Player && shot.side == Side::Warden && !traffic.wanted) {
+            // The player can hit anyone. Everyone else has learnt to shoot past their friends.
+            if *side == shot.side || (shot.side != Side::Player && !enemies(shot.side, *side, traffic.quarrel())) {
                 continue;
             }
             // Swept against where the ship was, so nothing slips through between frames.
@@ -615,9 +699,22 @@ fn shots(
                 if *side == Side::Player {
                     cues.write(Cue::Hurt);
                 }
-                if shot.side == Side::Player && matches!(side, Side::Hauler | Side::Warden) && !traffic.wanted {
-                    traffic.wanted = true;
-                    note(&mut notes, "You fired on a lawful ship. The wardens want a word.");
+                if shot.side == Side::Player && *side == Side::Raider && traffic.kin {
+                    traffic.kin = false;
+                    note(&mut notes, "The raiders took you for one of theirs. Not any more.");
+                }
+                // Stray bolts happen. A lawful ship in the sights is no accident, and neither is the fifth bolt.
+                if shot.side == Side::Player && side.lawful() && target.0 != Some(who) && traffic.strays < 4 && !traffic.fired {
+                    traffic.strays += 1;
+                    if traffic.strays == 1 {
+                        note(&mut notes, "That was a lawful ship. Mind where you shoot.");
+                    }
+                } else if shot.side == Side::Player && side.lawful() && !traffic.fired {
+                    traffic.fired = true;
+                    let order = drift.0.systems[life.0.system].order;
+                    traffic.wanted = order >= LAWLESS;
+                    life.0.crime(250, order);
+                    note(&mut notes, if traffic.wanted { "You fired on a lawful ship. The wardens want a word, and there is a price on you." } else { "You fired on a lawful ship. Out here, hardly anyone will hear of it." });
                 }
                 if soaked {
                     ripple(&mut commands, &ball, &mut blasts, who, ship.radius, place - ship_at.translation);
@@ -671,13 +768,16 @@ fn reap(
     mut traffic: ResMut<Traffic>,
     mut life: ResMut<Life>,
     mut target: ResMut<Target>,
-    dead: Query<(Entity, &Transform, &Motion, &Side, &Ship)>,
+    dead: Query<(Entity, &Transform, &Motion, &Side, &Ship, Option<&Quarry>, Option<&Ward>)>,
+    drift: Res<Drift>,
+    mut downs: MessageWriter<Down>,
     mut next: ResMut<NextState<Screen>>,
     mut cues: MessageWriter<Cue>,
     mut notes: MessageWriter<Note>,
     mut deeds: MessageWriter<Deed>,
 ) {
-    for (e, at, motion, side, ship) in &dead {
+    let order = drift.0.systems[life.0.system].order;
+    for (e, at, motion, side, ship, mark, ward) in &dead {
         if *side == Side::Player {
             life.0.hull = (ship.hull / ship.hull_max).clamp(0.0, 1.0);
         }
@@ -692,33 +792,75 @@ fn reap(
             target.0 = None;
         }
         let mine = ship.struck_by == Some(Side::Player);
+        downs.write(Down { side: *side, mine, mark: mark.map(|m| m.job), ward: ward.map(|w| w.job) });
         match side {
             Side::Player => next.set(Screen::Over),
             Side::Raider if mine => {
-                let bounty = 90 + (ship.skill * 260.0) as i64;
+                // Nobody pays an outlaw for it.
+                let bounty = if life.0.outlaw() { 0 } else { 90 + (ship.skill * 260.0) as i64 };
                 life.0.credits += bounty;
                 life.0.record.raiders += 1;
-                note(&mut notes, format!("Raider down. {bounty} credits from the wardens."));
+                // They pool their money. Headhunters do not ask who is paying.
+                life.0.price += 25;
+                note(&mut notes, if bounty > 0 { format!("Raider down. {bounty} credits from the wardens.") } else { "Raider down. The wardens do not pay outlaws.".into() });
                 deeds.write(Deed::Killed);
             }
+            Side::Hunter if mine => {
+                life.0.price = 0;
+                traffic.writ = false;
+                note(&mut notes, "The headhunter is gone, and the writ on you with it.");
+            }
+            Side::Muster | Side::Warden | Side::Hauler if mine => {
+                life.0.crime(if *side == Side::Hauler { 500 } else { 900 }, order);
+                note(&mut notes, format!("People will remember this. The price on you is {} credits.", life.0.price));
+            }
+            Side::Shard if mine => note(&mut notes, "The light goes out, and the blades drift apart."),
             _ => {}
         }
-        let crates = match side {
+        let n = match side {
             Side::Raider => 1 + traffic.rng.below(3),
             Side::Hauler => 4 + traffic.rng.below(4),
+            Side::Smuggler => 2 + traffic.rng.below(3),
+            Side::Hunter => 2,
+            Side::Shard => 1,
             _ => 0,
         };
-        for _ in 0..crates {
-            let good = traffic.rng.below(GOODS.len() - 1);
-            let kick = Vec3::new(traffic.rng.range(-1.0, 1.0), traffic.rng.range(-1.0, 1.0), traffic.rng.range(-1.0, 1.0)) * 9.0;
-            commands.spawn((
-                InSystem,
-                Pod(good),
-                Motion { velocity: motion.velocity * 0.08 + kick, spin: kick * 0.08 },
-                WorldAssetRoot(models.creel.clone()),
-                Transform::from_translation(at.translation + kick * 0.6).with_scale(Vec3::splat(1.4)),
-            ));
-        }
+        let goods: Vec<_> = {
+            // The practice drone carries nothing that needs explaining.
+            let side = if traffic.calm { Side::Hunter } else { *side };
+            (0..n).map(|_| duty::loot(side, &mut traffic.rng)).collect()
+        };
+        crates(&mut commands, &models, &mut traffic.rng, at.translation, motion.velocity * 0.08, &goods);
+    }
+}
+
+/// Crates tumbling away from one point.
+pub fn crates(commands: &mut Commands, models: &Models, rng: &mut Rng, at: Vec3, velocity: Vec3, goods: &[usize]) {
+    for good in goods {
+        let kick = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)) * 9.0;
+        commands.spawn((
+            InSystem,
+            Pod(*good),
+            Motion { velocity: velocity + kick, spin: kick * 0.08 },
+            WorldAssetRoot(models.creel.clone()),
+            Transform::from_translation(at + kick * 0.6).with_scale(Vec3::splat(1.4)),
+        ));
+    }
+}
+
+/// What the player throws out leaves by the back, and the scoop knows better than to take it in again.
+fn jettison(mut commands: Commands, models: Res<Models>, mut state: ResMut<Traffic>, player: Query<(&Transform, &Motion), With<Player>>) {
+    let Ok((me, motion)) = player.single() else { return };
+    for good in std::mem::take(&mut state.jetsam) {
+        let kick = Vec3::new(state.rng.range(-1.0, 1.0), state.rng.range(-1.0, 1.0), 0.0) * 8.0;
+        commands.spawn((
+            InSystem,
+            Pod(good),
+            Shunned,
+            Motion { velocity: motion.velocity * 0.6 + me.back() * 35.0 + me.rotation * kick, spin: kick * 0.1 },
+            WorldAssetRoot(models.creel.clone()),
+            Transform::from_translation(me.translation + me.back() * 12.0 + me.rotation * kick * 0.3).with_scale(Vec3::splat(1.4)),
+        ));
     }
 }
 
@@ -729,18 +871,21 @@ fn pods(
     time: Res<Time>,
     mut commands: Commands,
     mut life: ResMut<Life>,
-    mut pods: Query<(Entity, &mut Transform, &mut Motion, &Pod), Without<Player>>,
+    mut pods: Query<(Entity, &mut Transform, &mut Motion, &Pod, Has<Shunned>), Without<Player>>,
     player: Query<(&Transform, &Motion), With<Player>>,
     mut cues: MessageWriter<Cue>,
     mut notes: MessageWriter<Note>,
     mut deeds: MessageWriter<Deed>,
 ) {
     let dt = time.delta_secs();
-    for (e, mut at, mut motion, pod) in &mut pods {
+    for (e, mut at, mut motion, pod, shunned) in &mut pods {
         motion.velocity *= (-0.4 * dt).exp();
         at.translation += motion.velocity * dt;
         at.rotate(Quat::from_scaled_axis(motion.spin * dt));
         let Ok((ship, ship_motion)) = player.single() else { continue };
+        if shunned {
+            continue;
+        }
         let gap = ship.translation - at.translation;
         if gap.length() < 90.0 && life.0.loaded() < life.0.space() {
             // The scoop draws crates in, so nobody has to hit a two-metre drum by eye.
@@ -749,7 +894,7 @@ fn pods(
         if gap.length() < 9.0 {
             match life.0.scoop(pod.0) {
                 Ok(()) => {
-                    note(&mut notes, format!("Scooped a crate of {}.", GOODS[pod.0].name.to_lowercase()));
+                    note(&mut notes, if pod.0 == CAPTIVES { "That was no crate. Someone is alive in there. A station with wardens will take them home.".into() } else { format!("Scooped a crate of {}.", GOODS[pod.0].name.to_lowercase()) });
                     cues.write(Cue::Scoop);
                     deeds.write(Deed::Scooped);
                     commands.entity(e).despawn();
@@ -801,6 +946,46 @@ fn traffic(
             commands.entity(ship).insert(Mind::Cruise(STATION + Vec3::new(700.0, 200.0, -2600.0)));
         }
     }
+    for wait in ["hunter", "smuggler", "muster", "visitor"] {
+        let state = &mut *state;
+        let left = match wait { "hunter" => &mut state.hunter_in, "smuggler" => &mut state.smuggler_in, "muster" => &mut state.muster_in, _ => &mut state.visitor_in };
+        *left -= dt;
+        if *left > 0.0 {
+            continue;
+        }
+        *left = f32::MAX;
+        let turn = state.rng.range(0.0, std::f32::consts::TAU);
+        let out = Vec3::new(turn.cos(), 0.0, turn.sin());
+        let mut send = |side: Side, from: Vec3, to: Vec3, skill: f32| {
+            let at = Transform::from_translation(from).looking_at(to, Vec3::Y);
+            let ship = spawn_ship(&mut commands, &models, &fx, side, at, at.forward() * 20.0, None, skill);
+            commands.entity(ship).insert(Mind::Cruise(to));
+        };
+        match wait {
+            "hunter" => {
+                state.writ = true;
+                send(Side::Hunter, me.translation + out * 2300.0 + Vec3::Y * 200.0, me.translation, (0.5 + life.0.price as f32 / 8000.0 + settings.level.rules().skill).clamp(0.2, 1.0));
+                note(&mut notes, format!("A headhunter has found you. The writ says {} credits.", life.0.price));
+                cues.write(Cue::Alarm);
+            }
+            // Keeps well away from the station and its lamps.
+            "smuggler" => send(Side::Smuggler, STATION + out * 2100.0 - Vec3::Y * 350.0, STATION + Vec3::new(-out.z, -0.15, out.x) * 6000.0, 0.5),
+            "muster" => {
+                send(Side::Muster, STATION + out * 1500.0 + Vec3::Y * 300.0, STATION - out * 7000.0 + Vec3::Y * 1500.0, 0.8);
+            }
+            _ => {
+                let Some(kind) = haunt(&drift.0, life.0.system) else { continue };
+                let from = me.translation + out * 1700.0 + Vec3::Y * state.rng.range(-250.0, 350.0);
+                let (side, n) = [(Side::Reeds, 3), (Side::Coil, 1), (Side::Shard, 2)][kind];
+                for i in 0..n {
+                    let beside = Vec3::new(-out.z, 0.35, out.x) * i as f32 * 60.0;
+                    send(side, from + beside, from + beside + Vec3::new(-out.z, 0.05, out.x) * 9000.0, 0.45 + 0.1 * i as f32);
+                }
+                note(&mut notes, if life.0.known[kind] == 0 { "Something is out there. It answers no hail.".to_string() } else { format!("{} on the scope.", VISITORS[kind].name) });
+                cues.write(Cue::Arrive);
+            }
+        }
+    }
     if state.raid_in <= 0.0 && !state.calm && count(Side::Raider) == 0 {
         let danger = system.danger();
         let rules = settings.level.rules();
@@ -809,7 +994,10 @@ fn traffic(
         // The Drift gets rougher as your name gets around.
         let fame = (life.0.score() as f32 / 700.0).min(1.0);
         let n = ((danger * state.rng.range(0.35, 1.0) + fame * 1.4) * rules.raiders).floor() as i32;
-        let n = n.clamp(0, 5);
+        let n = n.clamp(0, 5).max(state.least as i32);
+        if state.least > 0 {
+            state.raid_in = state.raid_in.min(state.rng.range(28.0, 45.0));
+        }
         if n == 0 {
             return;
         }
@@ -821,31 +1009,142 @@ fn traffic(
             let ship = spawn_ship(&mut commands, &models, &fx, Side::Raider, at, at.forward() * 120.0, None, skill);
             commands.entity(ship).insert(Mind::Hunt);
         }
+        if state.kin {
+            note(&mut notes, "Raiders ahead. They know your name and leave you be.");
+            return;
+        }
         note(&mut notes, if n == 1 { "A raider is closing on you.".to_string() } else { format!("{n} raiders are closing on you.") });
         cues.write(Cue::Alarm);
     }
 }
 
-fn scan(
+/// What the visitors notice, what they do about it, and what they leave behind.
+#[allow(clippy::too_many_arguments)]
+fn visitors(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut state: ResMut<Traffic>,
+    mut life: ResMut<Life>,
+    mut target: ResMut<Target>,
+    (ball, mut blasts): (Res<Ball>, ResMut<Assets<Blast>>),
+    player: Query<(&Transform, &Motion, &Ship, &Stick), With<Player>>,
+    mut guests: Query<(Entity, &Transform, &Side, &Ship, &mut Mind), Without<Player>>,
+    shots: Query<&Transform, With<Shot>>,
+    mut notes: MessageWriter<Note>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let Ok((me, motion, ship, stick)) = player.single() else { return };
+    let dt = time.delta_secs();
+    // Warms up faster than it cools down.
+    let glow = stick.throttle * 0.5 + if stick.boost { 0.9 } else { 0.0 } + ship.heat;
+    state.warmth += (glow - state.warmth) * (dt * if glow > state.warmth { 1.2 } else { 0.6 }).min(1.0);
+
+    let mut among_reeds = false;
+    let mut startled = None;
+    for (e, at, side, body, mut mind) in &mut guests {
+        let far = at.translation.distance(me.translation);
+        match side {
+            Side::Reeds => {
+                among_reeds |= far < 170.0;
+                if body.hull < body.hull_max || shots.iter().any(|s| s.translation.distance(at.translation) < 600.0) {
+                    startled = Some(*side);
+                }
+            }
+            Side::Coil => {
+                if body.hull < body.hull_max {
+                    startled = Some(*side);
+                } else if far < 2600.0 && life.0.hold[ICE] > 0 && !state.gift {
+                    // It smells water.
+                    *mind = Mind::Cruise(me.translation);
+                    if far < 130.0 && life.0.barter() {
+                        state.gift = true;
+                        *mind = Mind::Cruise(at.translation + *at.forward() * 9000.0);
+                        note(&mut notes, "Threads slip into your hold. One crate of ice is gone, and a crate of memory glass stands in its place.");
+                        cues.write(Cue::Scoop);
+                    }
+                }
+            }
+            Side::Shard if far < 3000.0 && state.warmth > WARM && !state.felt => {
+                state.felt = true;
+                note(&mut notes, "It has turned towards you.");
+                cues.write(Cue::Alarm);
+                let _ = e;
+            }
+            _ => {}
+        }
+    }
+    // They do not fly away. They stop being there.
+    if let Some(kind) = startled {
+        for (e, at, side, ..) in &guests {
+            if *side == kind {
+                explode(&mut commands, &ball, &mut blasts, at.translation, Vec3::ZERO, 2.0);
+                commands.entity(e).despawn();
+                if target.0 == Some(e) {
+                    target.0 = None;
+                }
+            }
+        }
+        note(&mut notes, "Gone. No trail, not even warmth.");
+        return;
+    }
+    state.still = if among_reeds && motion.velocity.length() < 25.0 { state.still + dt } else { 0.0 };
+    if state.still > 4.0 && !state.gift {
+        state.gift = true;
+        life.0.fuel = life.0.range();
+        note(&mut notes, "A hum goes through the hull. The tank is full.");
+        cues.write(Cue::Scoop);
+    }
+}
+
+/// Keeping a visitor in sight teaches something, once per visit.
+fn study(time: Res<Time>, target: Res<Target>, mut state: ResMut<Traffic>, mut life: ResMut<Life>, player: Query<&Transform, With<Player>>, ships: Query<(&Transform, &Side), Without<Player>>, mut notes: MessageWriter<Note>, mut cues: MessageWriter<Cue>) {
+    let Ok(me) = player.single() else { return };
+    let Some((at, kind)) = target.0.and_then(|t| ships.get(t).ok()).and_then(|(t, s)| Some((t, s.visitor()?))) else { return };
+    if state.insight(life.0.known[kind]).is_none() || at.translation.distance(me.translation) > STUDY_RANGE {
+        return;
+    }
+    state.watched += time.delta_secs();
+    if state.watched >= STUDY {
+        state.learned = true;
+        if let Some(line) = life.0.study(kind) {
+            note(&mut notes, line);
+            cues.write(Cue::Coin);
+        }
+    }
+}
+
+/// Business with a smuggler, done in passing.
+#[allow(clippy::too_many_arguments)]
+fn deals(
+    keys: Res<ButtonInput<KeyCode>>,
+    drift: Res<Drift>,
     mut state: ResMut<Traffic>,
     mut life: ResMut<Life>,
     player: Query<&Transform, With<Player>>,
-    ships: Query<(&Transform, &Side)>,
+    ships: Query<(&Transform, &Side), Without<Player>>,
     mut notes: MessageWriter<Note>,
     mut cues: MessageWriter<Cue>,
 ) {
     let Ok(me) = player.single() else { return };
-    if state.scanned || !life.0.smuggling() {
+    let near = ships.iter().any(|(t, s)| *s == Side::Smuggler && t.translation.distance(me.translation) < 320.0);
+    if !near || state.stock == 0 {
         return;
     }
-    if ships.iter().any(|(t, s)| *s == Side::Warden && t.translation.distance(me.translation) < 420.0) {
-        state.scanned = true;
-        if state.rng.unit() < 0.5 {
-            let fine = life.0.confiscate();
-            note(&mut notes, format!("Wardens found unstamped crates. They took them and fined you {fine} credits."));
-            cues.write(Cue::Deny);
-        } else {
-            note(&mut notes, "A warden looked you over and lost interest.");
+    if !state.offered {
+        state.offered = true;
+        note(&mut notes, format!("A voice without a name: unstamped crates, {} credits each. G to take one.", life.0.whisper(&drift.0)));
+    }
+    if keys.just_pressed(KeyCode::KeyG) {
+        match life.0.deal(&drift.0) {
+            Ok(price) => {
+                state.stock -= 1;
+                note(&mut notes, if state.stock == 0 { format!("One crate for {price}. That was the last. We never met.") } else { format!("One crate for {price}. {} left.", state.stock) });
+                cues.write(Cue::Coin);
+            }
+            Err(why) => {
+                note(&mut notes, why.text());
+                cues.write(Cue::Deny);
+            }
         }
     }
 }
@@ -883,12 +1182,16 @@ fn berthing(
         }
     }
     if hands.hired {
-        hands.auto = Some(berth_pilot(&at, &motion));
+        // A pilot with a licence to lose stops when a patrol says so.
+        hands.auto = Some(if state.stopped() { Stick::default() } else { berth_pilot(&at, &motion) });
+        hands.throttle = if state.stopped() { 0.0 } else { hands.throttle };
     }
     // A departing ship faces out, so only one that faces in is taken.
     if now == Berth::Clamped {
         if state.wanted {
-            return;
+            let paid = life.0.surrender();
+            state.wanted = false;
+            note(&mut notes, match life.0.price { 0 => format!("You gave yourself up. {paid} credits, and the slate is clean."), left => format!("You gave yourself up. They took {paid} credits, and {left} still stand against you.") });
         }
         (hands.auto, hands.hired) = (None, false);
         motion.velocity = Vec3::ZERO;
@@ -1007,7 +1310,7 @@ fn chase_camera(
     let rush = motion.velocity.length() / SALTWING.boost;
     if hands.cockpit {
         // Just ahead of the foremost canopy hoop, looking down the nose.
-        **at = *ship * Transform::from_xyz(-0.93, 1.05, -2.75);
+        **at = *ship * Transform::from_xyz(-0.60, 0.98, -3.45);
     } else {
         // The ship slides within the frame as it turns, which shows where it is heading.
         let seat = Vec3::new(-motion.spin.y * 2.2, 3.7 + motion.spin.x * 1.4, 15.5 + rush * 5.0);
@@ -1025,6 +1328,44 @@ fn chase_camera(
         };
         let want = FOV + rush * 0.16 + if stick.boost { 0.09 } else { 0.0 } + stretch;
         p.fov += (want - p.fov) * (1.0 - (-6.0 * dt).exp());
+    }
+}
+
+/// The camera sits right behind the player's engines, so they go dark when the throttle does.
+/// The model's glow is shared by every ship that uses it, so the player gets a copy.
+#[allow(clippy::type_complexity)]
+fn nozzles(
+    time: Res<Time>,
+    player: Query<(Entity, &Stick), With<Player>>,
+    children: Query<&Children>,
+    mut parts: Query<(&GltfMaterialName, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut own: Local<Option<(Entity, Handle<StandardMaterial>, LinearRgba)>>,
+    mut level: Local<f32>,
+) {
+    let Ok((ship, stick)) = player.single() else { return };
+    if own.as_ref().is_none_or(|(of, ..)| *of != ship) {
+        let mut copy = None;
+        for part in children.iter_descendants(ship) {
+            let Ok((name, mut material)) = parts.get_mut(part) else { continue };
+            if name.0 != "glow_engine" {
+                continue;
+            }
+            if copy.is_none() {
+                let Some(shared) = materials.get(&material.0).cloned() else { return };
+                let glow = shared.emissive;
+                copy = Some((ship, materials.add(shared), glow));
+            }
+            if let Some((_, mine, _)) = &copy {
+                material.0 = mine.clone();
+            }
+        }
+        *own = copy;
+    }
+    let Some((_, mine, glow)) = own.as_ref() else { return };
+    *level += (stick.throttle.clamp(0.0, 1.0) - *level) * (1.0 - (-time.delta_secs() * 5.0).exp());
+    if let Some(mut m) = materials.get_mut(mine) {
+        m.emissive = *glow * (0.006 + 0.994 * level.powf(1.5));
     }
 }
 
@@ -1075,6 +1416,7 @@ fn sparks(time: Res<Time>, mut commands: Commands, mut all: Query<(Entity, &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::galaxy::Harbour;
 
     /// From every side of the station, the hired pilot has to end up clamped without hitting it.
     #[test]
@@ -1085,8 +1427,9 @@ mod tests {
             for _ in 0..60 * 180 {
                 let stick = berth_pilot(&at, &motion);
                 flight::step(&mut at, &mut motion, &stick, &SALTWING, 1.0 / 60.0);
-                if at.translation.z > -112.0 && at.translation.z < 195.0 {
-                    closest = closest.min(at.translation.xy().length());
+                // All seven stations at once, short of the cradle itself.
+                if at.translation.z > -112.0 {
+                    closest = Harbour::ALL.into_iter().map(|h| solid::nearest(h, at.translation).1).fold(closest, f32::min);
                 }
                 if flight::berth(at.translation, *at.forward(), motion.velocity) == Berth::Clamped {
                     clamped = true;
@@ -1094,15 +1437,7 @@ mod tests {
                 }
             }
             assert!(clamped, "start {i}: ended at {} doing {}", at.translation, motion.velocity.length());
-            assert!(closest > 130.0, "start {i}: passed {closest} m from the axle");
+            assert!(closest > 60.0, "start {i}: passed {closest} m from a station");
         }
-    }
-
-    #[test]
-    fn nobody_shoots_their_own_side() {
-        for s in [Side::Player, Side::Raider, Side::Warden, Side::Hauler] {
-            assert!(!enemies(s, s, true));
-        }
-        assert!(enemies(Side::Warden, Side::Player, true) && !enemies(Side::Warden, Side::Player, false));
     }
 }

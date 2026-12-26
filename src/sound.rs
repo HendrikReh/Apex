@@ -9,10 +9,10 @@ use bevy::{
 
 use crate::{
     flight::{Mind, Stick},
-    play::{Course, Cue, Leap, Player, Screen, Side, Traffic},
+    folk::{Side, enemies},
+    play::{Course, Cue, Leap, Player, Screen, Traffic},
     scene::MainCamera,
     settings::Settings,
-    ui::Front,
 };
 
 const EFFECTS: [&str; 17] =
@@ -55,7 +55,7 @@ impl Plugin for SoundPlugin {
     }
 }
 
-fn load(mut commands: Commands, server: Res<AssetServer>, front: Res<Front>) {
+fn load(mut commands: Commands, server: Res<AssetServer>, dev: Res<crate::dev::Dev>) {
     let file = |name: &str| server.load(format!("audio/{name}.ogg"));
     let effects: HashMap<_, _> = EFFECTS.into_iter().map(|n| (n, file(n))).collect();
     for (bed, name) in [(Bed::Engine, "engine"), (Bed::Station, "station")] {
@@ -63,7 +63,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>, front: Res<Front>) {
     }
     let tunes = [(Piece::Title, "music_title"), (Piece::Drift, "music_drift"), (Piece::Berth, "music_berth"), (Piece::Fight, "music_fight")];
     commands.insert_resource(Bank { effects, tunes: tunes.into_iter().map(|(p, n)| (p, file(n))).collect() });
-    commands.insert_resource(Quiet(front.off_disk));
+    commands.insert_resource(Quiet(dev.active()));
 }
 
 fn listen(mut commands: Commands, camera: Single<Entity, With<MainCamera>>) {
@@ -171,7 +171,8 @@ fn music(
     let dt = time.delta_secs().min(0.1);
     *danger -= dt;
     if let Ok(me) = player.single() {
-        let hunted = |s: &Side| *s == Side::Raider || (*s == Side::Warden && traffic.as_ref().is_some_and(|t| t.wanted));
+        let quarrel = traffic.as_ref().map(|t| t.quarrel()).unwrap_or_default();
+        let hunted = |s: &Side| enemies(*s, Side::Player, quarrel);
         if ships.iter().any(|(t, s)| hunted(s) && t.translation.distance(me.translation) < 2200.0) {
             // Holds on for a while, so the music does not flap with every pass.
             *danger = 7.0;
