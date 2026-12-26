@@ -1,0 +1,1353 @@
+//! Start screen, HUD, station, chart, dialogs and the end of a career.
+
+use bevy::{
+    diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
+    picking::hover::Hovered,
+    prelude::*,
+    render::renderer::RenderAdapterInfo,
+    text::LetterSpacing,
+    ui::{Pressed, UiTransform},
+    ui_widgets::{Activate, Button},
+    window::{CursorGrabMode, CursorOptions, WindowCloseRequested, WindowFocused},
+};
+
+use crate::{
+    about,
+    career::{Career, Fitting},
+    flight::{self, Berth, Motion},
+    market::{Counter, GOODS},
+    play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Side, Target, Traffic},
+    scene::{Arrive, Drift, MainCamera, STATION},
+    settings::{DISPLAYS, LOUDEST, Level, SWIFTEST, Set, Settings},
+    sky::Place,
+    tutor::{LESSONS, Tutor},
+};
+
+/// Blending is linear, so even two per cent of a sunlit hull shows through.
+const INK: Color = Color::srgba(0.030, 0.034, 0.046, 0.988);
+const INK_2: Color = Color::srgba(0.085, 0.094, 0.120, 0.96);
+const INK_3: Color = Color::srgba(0.150, 0.165, 0.200, 1.0);
+const LINE: Color = Color::srgba(0.80, 0.84, 0.92, 0.14);
+const PAPER: Color = Color::srgb(0.93, 0.92, 0.88);
+const MUTED: Color = Color::srgb(0.60, 0.63, 0.68);
+const AMBER: Color = Color::srgb(1.0, 0.66, 0.24);
+const TEAL: Color = Color::srgb(0.33, 0.86, 0.74);
+const RED: Color = Color::srgb(1.0, 0.33, 0.24);
+const DARK: Color = Color::srgb(0.05, 0.04, 0.02);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Sheet {
+    #[default]
+    None,
+    Pause,
+    Chart,
+    About,
+    Settings,
+    Quit,
+    /// Starting over while a career is on disk.
+    Overwrite,
+    Retire,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    #[default]
+    Display,
+    Sound,
+    Controls,
+    Difficulty,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Desk {
+    #[default]
+    Market,
+    Yard,
+}
+
+#[derive(Message, Clone, Copy, PartialEq, Debug)]
+pub enum Do {
+    Begin,
+    BeginAnyway,
+    Continue,
+    Lessons,
+    Open(Sheet),
+    Close,
+    ToTitle,
+    Quit,
+    Desk(Desk),
+    Buy(usize, u32),
+    Sell(usize, u32),
+    Fit(Fitting),
+    Service,
+    Launch,
+    Pick(usize),
+    Plot,
+    Zoom,
+    Retire,
+    Tab(Tab),
+    Set(Set),
+}
+
+/// What is on top of the current screen.
+#[derive(Resource, Default)]
+pub struct Front {
+    pub sheet: Sheet,
+    pub desk: Desk,
+    tab: Tab,
+    pub picked: Option<usize>,
+    /// The chart shows the whole Drift instead of the neighbourhood.
+    wide: bool,
+    /// Why the career ended, for the last screen.
+    pub retired: bool,
+    /// Bumped to redraw.
+    stamp: u32,
+    has_save: bool,
+    /// The day this career was last saved, to say what quitting would lose. None before its first berth.
+    saved_day: Option<f32>,
+    pub off_disk: bool,
+}
+
+#[derive(Component)]
+struct Root;
+#[derive(Component)]
+struct Act(Do);
+#[derive(Component)]
+struct Skin(Color, Color);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Live {
+    Speed,
+    Purse,
+    Course,
+    Berth,
+    TargetName,
+    LessonTitle,
+    LessonText,
+    LessonKeys,
+    Rate,
+    Picture,
+}
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Bar {
+    Hull,
+    Shield,
+    Heat,
+    Throttle,
+    Fuel,
+    TargetHull,
+    TargetShield,
+    Lesson,
+}
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Mark {
+    Stick,
+    Target,
+    Lead,
+    Station,
+    Threat(usize),
+    Crate(usize),
+}
+#[derive(Component)]
+struct LogLine(usize);
+
+#[derive(Resource, Default)]
+struct Log(Vec<(String, f32)>);
+
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Front>()
+            .init_resource::<Log>()
+            .add_message::<Do>()
+            .add_observer(on_activate)
+            .add_systems(Startup, |mut front: ResMut<Front>| front.has_save = !front.off_disk && Career::load(&Career::folder()).is_some())
+            .add_systems(OnEnter(Screen::Docked), dock)
+            .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
+            .add_systems(Update, (shortcuts, closing, looking_away, act, hold_time, grab_mouse, title_camera, redraw, live_text, bars, marks, log, skins).chain());
+    }
+}
+
+fn on_activate(ev: On<Activate>, acts: Query<&Act>, mut out: MessageWriter<Do>, mut cues: MessageWriter<Cue>) {
+    if let Ok(a) = acts.get(ev.entity) {
+        out.write(a.0);
+        cues.write(Cue::Click);
+    }
+}
+
+fn shortcuts(keys: Res<ButtonInput<KeyCode>>, screen: Res<State<Screen>>, front: Res<Front>, course: Res<Course>, mut out: MessageWriter<Do>) {
+    let flying = *screen.get() == Screen::Flight;
+    if keys.just_pressed(KeyCode::Escape) {
+        match front.sheet {
+            Sheet::None if flying => out.write(Do::Open(Sheet::Pause)),
+            Sheet::None if *screen.get() == Screen::Title => out.write(Do::Open(Sheet::Quit)),
+            Sheet::None => return,
+            _ => out.write(Do::Close),
+        };
+    }
+    // Where every Mac program keeps them.
+    if keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight]) && keys.just_pressed(KeyCode::Comma) && matches!(front.sheet, Sheet::None | Sheet::Pause) {
+        out.write(Do::Open(Sheet::Settings));
+    }
+    if keys.just_pressed(KeyCode::KeyM) && (flying || *screen.get() == Screen::Docked) && !matches!(course.leap, Leap::Tunnel(_)) {
+        match front.sheet {
+            Sheet::Chart => out.write(Do::Close),
+            Sheet::None => out.write(Do::Open(Sheet::Chart)),
+            _ => return,
+        };
+    }
+}
+
+/// Whoever switches to another program in mid-flight finds the ship where they left it.
+fn looking_away(mut focus: MessageReader<WindowFocused>, screen: Res<State<Screen>>, front: Res<Front>, mut out: MessageWriter<Do>) {
+    if focus.read().last().is_some_and(|f| !f.focused) && *screen.get() == Screen::Flight && front.sheet == Sheet::None {
+        out.write(Do::Open(Sheet::Pause));
+    }
+}
+
+/// The window's close button, "Quit Apex" and Cmd+Q ask, like everything else that ends the game. A second press means it.
+fn closing(mut asked: MessageReader<WindowCloseRequested>, front: Res<Front>, mut out: MessageWriter<Do>) {
+    if asked.read().next().is_some() {
+        out.write(if front.sheet == Sheet::Quit { Do::Quit } else { Do::Open(Sheet::Quit) });
+    }
+}
+
+fn dock(mut life: ResMut<Life>, mut front: ResMut<Front>) {
+    front.sheet = Sheet::None;
+    front.desk = Desk::Market;
+    save(&mut life, &mut front);
+}
+
+fn save(life: &mut Life, front: &mut Front) {
+    front.saved_day = Some(life.0.day);
+    if front.off_disk {
+        return;
+    }
+    match life.0.save(&Career::folder()) {
+        Ok(()) => front.has_save = true,
+        Err(e) => error!("could not save: {e}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn act(
+    mut todo: MessageReader<Do>,
+    mut front: ResMut<Front>,
+    mut life: ResMut<Life>,
+    mut drift: ResMut<Drift>,
+    mut course: ResMut<Course>,
+    mut tutor: ResMut<Tutor>,
+    mut settings: ResMut<Settings>,
+    screen: Res<State<Screen>>,
+    mut next: ResMut<NextState<Screen>>,
+    time: Res<Time<Real>>,
+    mut arrivals: MessageWriter<Arrive>,
+    mut exit: MessageWriter<AppExit>,
+    mut cues: MessageWriter<Cue>,
+    mut notes: MessageWriter<Note>,
+    mut deeds: MessageWriter<Deed>,
+) {
+    for what in todo.read().copied() {
+        front.stamp += 1;
+        let docked = *screen.get() == Screen::Docked;
+        let mut begin = |life: &mut Life, drift: &mut Drift, career: Career| {
+            if drift.0.systems.is_empty() || life.0.seed != career.seed {
+                drift.0 = crate::galaxy::Galaxy::new(career.seed, crate::career::SYSTEMS);
+            }
+            arrivals.write(Arrive(career.system));
+            life.0 = career;
+        };
+        match what {
+            Do::Begin if front.has_save => front.sheet = Sheet::Overwrite,
+            Do::Begin | Do::BeginAnyway | Do::Lessons => {
+                let seed = 1984 + (time.elapsed().as_nanos() % 9973) as u64;
+                begin(&mut life, &mut drift, Career::new(seed));
+                *tutor = if what == Do::Lessons { Tutor::start() } else { Tutor::default() };
+                *course = default();
+                front.sheet = Sheet::None;
+                front.retired = false;
+                front.saved_day = None;
+                // Lessons start in flight. They leave a career on disk alone until the first berth.
+                next.set(if what == Do::Lessons { Screen::Flight } else { Screen::Docked });
+            }
+            Do::Continue => {
+                if let Some(career) = Career::load(&Career::folder()) {
+                    begin(&mut life, &mut drift, career);
+                    *tutor = default();
+                    *course = default();
+                    front.sheet = Sheet::None;
+                    next.set(Screen::Docked);
+                } else {
+                    front.has_save = false;
+                }
+            }
+            Do::Open(sheet) => {
+                front.sheet = sheet;
+                if sheet == Sheet::Chart {
+                    front.picked = course.to;
+                }
+            }
+            Do::Close => front.sheet = if matches!(front.sheet, Sheet::About | Sheet::Settings) && *screen.get() == Screen::Flight { Sheet::Pause } else { Sheet::None },
+            Do::ToTitle => {
+                *tutor = default();
+                front.sheet = Sheet::None;
+                next.set(Screen::Title);
+            }
+            Do::Quit => {
+                if docked {
+                    save(&mut life, &mut front);
+                }
+                exit.write(AppExit::Success);
+            }
+            Do::Desk(d) => front.desk = d,
+            Do::Buy(..) | Do::Sell(..) | Do::Fit(_) | Do::Service if docked => {
+                let mut refused = None;
+                match what {
+                    Do::Buy(good, n) => {
+                        for _ in 0..n {
+                            if let Err(e) = life.0.buy(&drift.0, good) {
+                                refused = Some(e);
+                                break;
+                            }
+                            deeds.write(Deed::Traded);
+                        }
+                    }
+                    Do::Sell(good, n) => {
+                        for _ in 0..n.min(life.0.hold[good]).max(1) {
+                            if let Err(e) = life.0.sell(&drift.0, good) {
+                                refused = Some(e);
+                                break;
+                            }
+                            deeds.write(Deed::Traded);
+                        }
+                    }
+                    Do::Fit(f) => refused = life.0.fit(f).err(),
+                    _ => {
+                        life.0.service();
+                    }
+                }
+                match refused {
+                    Some(e) => {
+                        notes.write(Note(e.text().into()));
+                        cues.write(Cue::Deny);
+                    }
+                    None => {
+                        cues.write(Cue::Coin);
+                    }
+                }
+                save(&mut life, &mut front);
+            }
+            Do::Launch if docked => {
+                save(&mut life, &mut front);
+                front.sheet = Sheet::None;
+                next.set(Screen::Flight);
+            }
+            Do::Pick(i) => front.picked = Some(i),
+            Do::Zoom => front.wide = !front.wide,
+            Do::Tab(tab) => front.tab = tab,
+            Do::Set(change) => {
+                settings.apply(change);
+                if !front.off_disk && let Err(e) = settings.save(&Career::folder()) {
+                    warn!("could not keep the settings: {e}");
+                }
+            }
+            Do::Plot => {
+                // The first leg of the shortest way there. Set the next one on arrival.
+                if let Some(path) = front.picked.and_then(|to| drift.0.route(life.0.system, to, life.0.range()))
+                    && path.len() > 1
+                {
+                    course.to = Some(path[1]);
+                    notes.write(Note(format!("Course set for {}.", drift.0.systems[path[1]].name)));
+                    front.sheet = Sheet::None;
+                }
+            }
+            Do::Retire if docked && life.0.may_retire() => {
+                front.sheet = Sheet::None;
+                front.retired = true;
+                front.has_save = false;
+                if !front.off_disk {
+                    Career::bury(&Career::folder());
+                }
+                next.set(Screen::Over);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Menus stop the clock.
+fn hold_time(front: Res<Front>, screen: Res<State<Screen>>, mut time: ResMut<Time<Virtual>>) {
+    let hold = *screen.get() == Screen::Flight && front.sheet != Sheet::None;
+    if hold != time.is_paused() {
+        if hold { time.pause() } else { time.unpause() }
+    }
+}
+
+fn grab_mouse(front: Res<Front>, screen: Res<State<Screen>>, mut cursor: Query<&mut CursorOptions>, windows: Query<&Window>) {
+    let focused = windows.iter().any(|w| w.focused);
+    let hold = *screen.get() == Screen::Flight && front.sheet == Sheet::None && focused;
+    for mut c in &mut cursor {
+        if c.visible == hold {
+            c.visible = !hold;
+            c.grab_mode = if hold { CursorGrabMode::Locked } else { CursorGrabMode::None };
+        }
+    }
+}
+
+/// Title and station screens look on from outside.
+fn title_camera(dev: Res<crate::dev::Dev>, time: Res<Time<Real>>, screen: Res<State<Screen>>, place: Option<Res<Place>>, mut camera: Query<&mut Transform, With<MainCamera>>) {
+    let (Some(place), Ok(mut at), false) = (place, camera.single_mut(), dev.posing()) else { return };
+    let t = time.elapsed_secs();
+    let sun = place.to_sun.with_y(0.0).normalize();
+    match screen.get() {
+        Screen::Title | Screen::Over => {
+            // Station in front, planet behind it, both lit from the side.
+            let back = -(place.planet.normalize()).with_y(0.0).normalize();
+            let from = STATION + (Quat::from_rotation_y((t * 0.02).sin() * 0.30) * (back + sun * 0.45).normalize()) * 460.0 + Vec3::Y * 95.0;
+            *at = Transform::from_translation(from).looking_at(STATION + Vec3::Y * 10.0, Vec3::Y);
+            // Leaves room for the menu on the left.
+            at.rotate_local_y(0.30);
+        }
+        Screen::Docked => {
+            let from = STATION + Vec3::new(36.0 + (t * 0.05).sin() * 6.0, 17.0, -245.0);
+            *at = Transform::from_translation(from).looking_at(STATION + Vec3::new(6.0, 0.0, -90.0), Vec3::Y);
+        }
+        Screen::Flight => {}
+    }
+}
+
+// --- building blocks ----------------------------------------------------------
+
+fn font(families: &str, size: f32, weight: u16) -> TextFont {
+    TextFont { font: FontSource::families(families), font_size: FontSize::Px(size), weight: FontWeight(weight), ..default() }
+}
+fn head(size: f32) -> TextFont {
+    font("'Avenir Next Condensed', 'Helvetica Neue', sans-serif", size, 600)
+}
+fn body(size: f32) -> TextFont {
+    font("'Avenir Next', 'Helvetica Neue', sans-serif", size, 500)
+}
+fn bold(size: f32) -> TextFont {
+    font("'Avenir Next', 'Helvetica Neue', sans-serif", size, 700)
+}
+fn text(s: impl Into<String>, font: TextFont, color: Color) -> impl Bundle {
+    (Text::new(s), font, TextColor(color), Pickable::IGNORE)
+}
+fn row(gap: f32) -> Node {
+    Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(gap), ..default() }
+}
+fn col(gap: f32) -> Node {
+    Node { flex_direction: FlexDirection::Column, row_gap: px(gap), ..default() }
+}
+fn pad(x: f32, y: f32) -> UiRect {
+    UiRect::axes(px(x), px(y))
+}
+fn panel(node: Node) -> impl Bundle {
+    (Node { border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..node }, BackgroundColor(INK), BorderColor::all(LINE))
+}
+fn button(what: Do, node: Node, rest: Color, hot: Color) -> impl Bundle {
+    (
+        Button,
+        Act(what),
+        Hovered::default(),
+        Skin(rest, hot),
+        Node {
+            align_items: AlignItems::Center,
+            justify_content: if node.justify_content == JustifyContent::Default { JustifyContent::Center } else { node.justify_content },
+            border_radius: BorderRadius::all(px(3)),
+            ..node
+        },
+        BackgroundColor(rest),
+    )
+}
+fn plain(p: &mut ChildSpawnerCommands, label: &str, what: Do) {
+    p.spawn(button(what, Node { padding: pad(18.0, 9.0), ..default() }, INK_2, INK_3)).with_child((text(label, bold(16.0), PAPER), TextLayout::no_wrap()));
+}
+fn strong(p: &mut ChildSpawnerCommands, label: &str, what: Do) {
+    p.spawn(button(what, Node { padding: pad(20.0, 9.0), ..default() }, AMBER, Color::srgb(1.0, 0.78, 0.46))).with_child((text(label, bold(16.0), DARK), TextLayout::no_wrap()));
+}
+fn faint(p: &mut ChildSpawnerCommands, label: &str) {
+    p.spawn((Node { padding: pad(18.0, 9.0), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(INK_2.with_alpha(0.5)))).with_child((text(label, bold(16.0), MUTED.with_alpha(0.6)), TextLayout::no_wrap()));
+}
+fn dialog(p: &mut ChildSpawnerCommands, width: f32, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn((
+        Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.01, 0.62)),
+        GlobalZIndex(10),
+    ))
+    .with_children(|p| {
+        p.spawn(panel(Node { width: px(width), padding: pad(38.0, 32.0), ..col(20.0) })).with_children(fill);
+    });
+}
+fn credits(n: i64) -> String {
+    let digits = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    format!("{}{out}", if n < 0 { "-" } else { "" })
+}
+
+// --- screens --------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn redraw(
+    mut commands: Commands,
+    old: Query<Entity, With<Root>>,
+    screen: Res<State<Screen>>,
+    front: Res<Front>,
+    life: Res<Life>,
+    drift: Res<Drift>,
+    tutor: Res<Tutor>,
+    settings: Res<Settings>,
+    course: Res<Course>,
+    graphics: Option<Res<RenderAdapterInfo>>,
+    picture: Option<Res<crate::picture::Picture>>,
+    stats: Res<DiagnosticsStore>,
+    dev: Res<crate::dev::Dev>,
+    mut last: Local<Option<(Screen, Sheet, u32, Option<usize>)>>,
+) {
+    let now = (*screen.get(), front.sheet, front.stamp, tutor.step);
+    if *last == Some(now) {
+        return;
+    }
+    *last = Some(now);
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    if dev.posing() || dev.film.is_some() {
+        return;
+    }
+    commands.spawn((Root, Pickable::IGNORE, Node { width: percent(100), height: percent(100), ..default() })).with_children(|p| {
+        match screen.get() {
+            Screen::Title => title(p, &front),
+            Screen::Flight => hud(p, tutor.step.is_some()),
+            Screen::Docked => station(p, &front, &life.0, &drift, &tutor),
+            Screen::Over => ending(p, &front, &life.0, &drift),
+        }
+        if settings.frame_rate {
+            p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: percent(22), top: px(12), ..default() })).with_child((text("", body(14.0), MUTED), Live::Rate));
+        }
+        match front.sheet {
+            Sheet::None => {}
+            Sheet::Pause => pause(p),
+            Sheet::Chart => chart(p, &front, &life.0, &drift, &course),
+            Sheet::About => {
+                let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average());
+                about_dialog(p, graphics.as_deref(), picture.as_ref().map(|p| p.describe()), frame);
+            }
+            Sheet::Settings => settings_dialog(p, front.tab, &settings),
+            Sheet::Quit => quit_dialog(p, *screen.get(), &front, &life.0),
+            Sheet::Overwrite => dialog(p, 560.0, |p| {
+                p.spawn(text("Start over?", head(40.0), PAPER));
+                p.spawn(text("You have a career on file. The first time you berth, the new one replaces it.", body(17.0), PAPER));
+                p.spawn(row(10.0)).with_children(|p| {
+                    strong(p, "Start a new career", Do::BeginAnyway);
+                    plain(p, "Keep the old one", Do::Close);
+                });
+            }),
+            Sheet::Retire => dialog(p, 560.0, |p| {
+                p.spawn(text("Hang up the gloves?", head(40.0), PAPER));
+                p.spawn(text("There is no rank above yours. Retiring closes this career for good.", body(17.0), PAPER));
+                p.spawn(row(10.0)).with_children(|p| {
+                    strong(p, "Retire", Do::Retire);
+                    plain(p, "One more run", Do::Close);
+                });
+            }),
+        }
+    });
+}
+
+/// One of several answers. The one that counts is lit.
+fn choice(p: &mut ChildSpawnerCommands, label: &str, on: bool, what: Do) {
+    if on { strong(p, label, what) } else { plain(p, label, what) }
+}
+fn setting(p: &mut ChildSpawnerCommands, label: &str, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn(row(16.0)).with_children(|p| {
+        p.spawn(Node { width: px(190), flex_shrink: 0.0, ..default() }).with_child(text(label, bold(17.0), PAPER));
+        p.spawn(row(8.0)).with_children(fill);
+    });
+}
+/// Steps from `low` to `high` in a row, lit up to where the setting stands.
+fn steps(p: &mut ChildSpawnerCommands, label: &str, (low, high): (u8, u8), now: u8, set: impl Fn(u8) -> Set) {
+    setting(p, label, |p| {
+        p.spawn(row(3.0)).with_children(|p| {
+            for v in low.max(1)..=high {
+                let (rest, hot) = if v <= now { (TEAL, Color::srgb(0.55, 0.95, 0.82)) } else { (INK_3, MUTED) };
+                p.spawn(button(Do::Set(set(v)), Node { width: px(30), height: px(24), ..default() }, rest, hot)).insert(Name::new(format!("{label} {v}")));
+            }
+        });
+        if low == 0 {
+            p.spawn(button(Do::Set(set(0)), Node { padding: pad(14.0, 7.0), margin: UiRect::left(px(8)), ..default() }, if now == 0 { AMBER } else { INK_2 }, if now == 0 { AMBER } else { INK_3 }))
+                .insert(Name::new(format!("{label} off")))
+                .with_child((text("Off", bold(15.0), if now == 0 { DARK } else { PAPER }), TextLayout::no_wrap()));
+        }
+    });
+}
+fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings) {
+    let on_off = |p: &mut ChildSpawnerCommands, label: &str, now: bool, set: fn(bool) -> Set| {
+        setting(p, label, |p| {
+            for (word, v) in [("On", true), ("Off", false)] {
+                let (rest, hot, ink) = if v == now { (AMBER, Color::srgb(1.0, 0.78, 0.46), DARK) } else { (INK_2, INK_3, PAPER) };
+                // Read out loud, a bare "On" would not say what for.
+                p.spawn((button(Do::Set(set(v)), Node { padding: pad(18.0, 9.0), ..default() }, rest, hot), Name::new(format!("{label}: {word}"))))
+                    .with_child((text(word, bold(16.0), ink), TextLayout::no_wrap()));
+            }
+        });
+    };
+    dialog(p, 980.0, |p| {
+        p.spawn(text("Settings", head(44.0), PAPER));
+        p.spawn(row(8.0)).with_children(|p| {
+            for (label, t) in [("Display", Tab::Display), ("Sound", Tab::Sound), ("Controls", Tab::Controls), ("Difficulty", Tab::Difficulty)] {
+                choice(p, label, t == tab, Do::Tab(t));
+            }
+        });
+        // As high as the longest page, so the dialog keeps still when turning to another.
+        p.spawn(Node { min_height: px(476), ..col(22.0) }).with_children(|p| match tab {
+            Tab::Display => {
+                setting(p, "Show in", |p| {
+                    choice(p, "Window", !s.full_screen, Do::Set(Set::FullScreen(false)));
+                    choice(p, "Full screen", s.full_screen, Do::Set(Set::FullScreen(true)));
+                });
+                p.spawn(col(10.0)).with_children(|p| {
+                    p.spawn(text("Resolution", bold(17.0), PAPER));
+                    let mut list = vec![("Automatic", "Fits this display".to_string(), None)];
+                    list.extend(DISPLAYS.iter().map(|(name, w, h)| (*name, format!("{w} × {h}"), Some(UVec2::new(*w, *h)))));
+                    for three in list.chunks(3) {
+                        p.spawn(row(8.0)).with_children(|p| {
+                            for (name, size, value) in three {
+                                let on = s.resolution == *value;
+                                let node = Node { width: px(294), padding: pad(16.0, 9.0), justify_content: JustifyContent::SpaceBetween, ..default() };
+                                p.spawn(button(Do::Set(Set::Resolution(*value)), node, if on { AMBER } else { INK_2 }, if on { AMBER } else { INK_3 })).with_children(|p| {
+                                    p.spawn((text(*name, bold(16.0), if on { DARK } else { PAPER }), TextLayout::no_wrap()));
+                                    p.spawn((text(size.clone(), body(15.0), if on { DARK } else { MUTED }), TextLayout::no_wrap()));
+                                });
+                            }
+                        });
+                    }
+                    p.spawn((text("", body(16.0), PAPER), Live::Picture));
+                });
+                setting(p, "If it gets too much", |p| {
+                    choice(p, "Keep it smooth", !s.every_pixel, Do::Set(Set::EveryPixel(false)));
+                    choice(p, "Keep every pixel", s.every_pixel, Do::Set(Set::EveryPixel(true)));
+                    let advice = if s.every_pixel { "Sharpest, but large sizes may stutter." } else { "Fewer pixels when needed. Text stays sharp." };
+                    p.spawn(text(advice, body(16.0), MUTED)).insert(Node { margin: UiRect::left(px(10)), ..default() });
+                });
+                on_off(p, "Show frame rate", s.frame_rate, Set::FrameRate);
+                on_off(p, "Shake when hit", s.shake, Set::Shake);
+            }
+            Tab::Sound => {
+                steps(p, "Effects", (0, LOUDEST), s.effects_volume, Set::Effects);
+                steps(p, "Music", (0, LOUDEST), s.music_volume, Set::Music);
+            }
+            Tab::Controls => {
+                steps(p, "Mouse speed", (1, SWIFTEST), s.mouse_speed, Set::MouseSpeed);
+                setting(p, "Mouse or arrow up", |p| {
+                    choice(p, "Nose up", !s.flipped, Do::Set(Set::Flipped(false)));
+                    choice(p, "Nose down", s.flipped, Do::Set(Set::Flipped(true)));
+                });
+                key_list(p);
+            }
+            Tab::Difficulty => {
+                for level in Level::ALL {
+                    p.spawn(row(20.0)).with_children(|p| {
+                        let on = s.level == level;
+                        p.spawn(button(Do::Set(Set::Level(level)), Node { width: px(150), flex_shrink: 0.0, padding: pad(18.0, 11.0), ..default() }, if on { AMBER } else { INK_2 }, if on { AMBER } else { INK_3 }))
+                            .with_child((text(level.name(), bold(17.0), if on { DARK } else { PAPER }), TextLayout::no_wrap()));
+                        p.spawn(text(level.describe(), body(17.0), if on { PAPER } else { MUTED }));
+                    });
+                }
+                p.spawn(text("You can change this at any time, even in flight. Prices, pay and ranks stay the same.", body(16.0), MUTED));
+            }
+        });
+        p.spawn(row(10.0)).with_children(|p| strong(p, "Close", Do::Close));
+    });
+}
+
+fn title(p: &mut ChildSpawnerCommands, front: &Front) {
+    p.spawn((
+        Pickable::IGNORE,
+        Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(620), height: percent(100), padding: UiRect::new(px(84), px(20), px(0), px(0)), justify_content: JustifyContent::Center, ..col(0.0) },
+        BackgroundGradient::from(LinearGradient::to_right(vec![ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.80), 0.0), ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.0), 100.0)])),
+    ))
+    .with_children(|p| {
+        p.spawn((text("APEX", head(168.0), PAPER), LetterSpacing::Px(14.0)));
+        p.spawn((Node { width: px(76), height: px(3), margin: UiRect::new(px(6), px(0), px(-6), px(18)), ..default() }, BackgroundColor(AMBER)));
+        p.spawn(text(about::TAGLINE, body(19.0), PAPER)).insert(Node { max_width: px(420), margin: UiRect::new(px(6), px(0), px(0), px(40)), ..default() });
+        let entry = |p: &mut ChildSpawnerCommands, label: &str, what: Do, first: bool| {
+            p.spawn(button(what, Node { width: px(300), padding: pad(18.0, 11.0), margin: UiRect::bottom(px(8)), justify_content: JustifyContent::FlexStart, ..default() }, if first { AMBER } else { INK }, if first { Color::srgb(1.0, 0.78, 0.46) } else { INK_3 }))
+                .with_child(text(label, bold(19.0), if first { DARK } else { PAPER }));
+        };
+        if front.has_save {
+            entry(p, "Continue", Do::Continue, true);
+            entry(p, "New career", Do::Begin, false);
+            entry(p, "First flight", Do::Lessons, false);
+        } else {
+            // Newcomers are pointed at the lessons.
+            entry(p, "First flight", Do::Lessons, true);
+            entry(p, "New career", Do::Begin, false);
+        }
+        entry(p, "Settings", Do::Open(Sheet::Settings), false);
+        entry(p, "About", Do::Open(Sheet::About), false);
+        entry(p, "Quit", Do::Open(Sheet::Quit), false);
+    });
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(26), bottom: px(20), ..default() })).with_child(text(format!("Version {}   {}", about::VERSION, about::COPYRIGHT), body(14.0), MUTED));
+}
+
+fn about_dialog(p: &mut ChildSpawnerCommands, graphics: Option<&RenderAdapterInfo>, picture: Option<String>, frame: Option<f64>) {
+    dialog(p, 640.0, |p| {
+        p.spawn(col(2.0)).with_children(|p| {
+            p.spawn((text("APEX", head(76.0), PAPER), LetterSpacing::Px(6.0)));
+            p.spawn(text(format!("Version {}", about::VERSION), bold(17.0), AMBER)).insert(Node { margin: UiRect::new(px(3), px(0), px(-12), px(6)), ..default() });
+            p.spawn(text(about::TAGLINE, body(17.0), PAPER));
+        });
+        p.spawn(col(5.0)).with_children(|p| {
+            for (k, v) in about::facts(graphics, picture, frame) {
+                p.spawn(row(10.0)).with_children(|p| {
+                    p.spawn(Node { width: px(104), flex_shrink: 0.0, ..default() }).with_child(text(k, body(15.0), MUTED));
+                    p.spawn(text(v, bold(15.0), PAPER));
+                });
+            }
+        });
+        p.spawn(col(2.0)).with_children(|p| {
+            p.spawn(text(about::COPYRIGHT, bold(14.0), PAPER));
+            p.spawn(text(about::LICENCE, body(14.0), PAPER));
+            p.spawn(text(about::THANKS, body(14.0), MUTED));
+        });
+        p.spawn(row(10.0)).with_children(|p| strong(p, "Close", Do::Close));
+    });
+}
+
+fn quit_dialog(p: &mut ChildSpawnerCommands, screen: Screen, front: &Front, life: &Career) {
+    dialog(p, 540.0, |p| {
+        p.spawn(text("Quit Apex?", head(40.0), PAPER));
+        let line = match screen {
+            Screen::Flight if front.saved_day.is_none() && front.has_save => "This career is saved when you first berth. Until then your earlier one stays as it is.",
+            Screen::Flight if front.saved_day.is_none() => "Your career is saved when you first berth. This flight will be lost.",
+            Screen::Flight if front.saved_day.is_some_and(|d| life.day > d) => "Your career was last saved when you berthed. Everything since then, including the last jump, will be lost.",
+            Screen::Flight => "Your career was last saved at the station. This flight will be lost.",
+            _ => "Your career is saved.",
+        };
+        if screen != Screen::Title {
+            p.spawn(text(line, body(17.0), PAPER));
+        }
+        p.spawn(row(10.0)).with_children(|p| {
+            strong(p, "Quit", Do::Quit);
+            plain(p, if screen == Screen::Flight { "Keep flying" } else { "Stay" }, Do::Close);
+        });
+    });
+}
+
+fn pause(p: &mut ChildSpawnerCommands) {
+    dialog(p, 720.0, |p| {
+        p.spawn(text("Paused", head(44.0), PAPER));
+        key_list(p);
+        p.spawn(row(10.0)).with_children(|p| {
+            strong(p, "Resume", Do::Close);
+            plain(p, "Settings", Do::Open(Sheet::Settings));
+            plain(p, "About", Do::Open(Sheet::About));
+            plain(p, "Start screen", Do::ToTitle);
+            plain(p, "Quit", Do::Open(Sheet::Quit));
+        });
+    });
+}
+
+fn key_list(p: &mut ChildSpawnerCommands) {
+        p.spawn(Node { column_gap: px(36), ..row(0.0) }).insert(Node { align_items: AlignItems::FlexStart, column_gap: px(40), ..default() }).with_children(|p| {
+            for list in [
+                [("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift")],
+                [("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view")],
+            ] {
+                p.spawn(col(6.0)).with_children(|p| {
+                    for (k, v) in list {
+                        p.spawn(row(12.0)).with_children(|p| {
+                            p.spawn(Node { width: px(152), ..default() }).with_child(text(k, bold(15.0), AMBER));
+                            p.spawn(text(v, body(15.0), PAPER));
+                        });
+                    }
+                });
+            }
+        });
+}
+
+fn ending(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Drift) {
+    p.spawn((
+        Pickable::IGNORE,
+        Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+        BackgroundGradient::from(LinearGradient::to_right(vec![ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.97), 0.0), ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.95), 38.0), ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.15), 75.0)])),
+    ));
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(84), top: px(0), height: percent(100), justify_content: JustifyContent::Center, ..col(26.0) })).with_children(|p| {
+        let here = &drift.0.systems[life.system].name;
+        let (title, line, tint) = if front.retired {
+            ("SAFE HARBOUR", format!("You sell the ship at {here}, walk to the window, and watch someone else fly the lane badly."), TEAL)
+        } else {
+            ("LOST", format!("The wardens at {here} log a flash, a cloud of ceramic, and no beacon."), RED)
+        };
+        p.spawn(col(4.0)).with_children(|p| {
+            p.spawn((text(title, head(124.0), tint), LetterSpacing::Px(8.0)));
+            p.spawn(text(line, body(20.0), PAPER)).insert(Node { max_width: px(640), ..default() });
+        });
+        let r = &life.record;
+        p.spawn(Node { flex_wrap: FlexWrap::Wrap, max_width: px(760), row_gap: px(18), ..row(46.0) }).with_children(|p| {
+            for (k, v) in [
+                ("Rank", life.rank().to_string()),
+                ("Trading profit", credits(r.profit)),
+                ("Credits", credits(life.credits)),
+                ("Raiders", r.raiders.to_string()),
+                ("Jumps", r.jumps.to_string()),
+                ("Systems seen", format!("{} of {}", r.visited.len(), drift.0.systems.len())),
+                ("Days out", format!("{:.0}", life.day.ceil())),
+            ] {
+                p.spawn(col(0.0)).with_children(|p| {
+                    p.spawn(text(v, head(40.0), PAPER));
+                    p.spawn(text(k, body(14.0), MUTED));
+                });
+            }
+        });
+        p.spawn(row(10.0)).with_children(|p| {
+            if front.has_save && !front.retired {
+                strong(p, "Return to your last berth", Do::Continue);
+                plain(p, "Start screen", Do::ToTitle);
+            } else {
+                strong(p, "Start screen", Do::ToTitle);
+            }
+            plain(p, "Quit", Do::Open(Sheet::Quit));
+        });
+    });
+}
+
+fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Drift, tutor: &Tutor) {
+    let system = &drift.0.systems[life.system];
+    // The heading has to stay readable when the sun stands behind it.
+    p.spawn((
+        Pickable::IGNORE,
+        Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: px(230), ..default() },
+        BackgroundGradient::from(LinearGradient::to_bottom(vec![ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.88), 0.0), ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.72), 45.0), ColorStop::percent(Color::srgba(0.0, 0.0, 0.01, 0.0), 100.0)])),
+    ));
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(40), top: px(34), bottom: px(34), width: px(880), ..col(14.0) })).with_children(|p| {
+        p.spawn(col(0.0)).with_children(|p| {
+            p.spawn(text(system.name.clone(), head(58.0), PAPER));
+            p.spawn(text(format!("{}: {}. {}.", system.trade.label(), system.trade.blurb(), system.order_label()), body(17.0), PAPER));
+        });
+        p.spawn(row(8.0)).with_children(|p| {
+            for (d, label) in [(Desk::Market, "Market"), (Desk::Yard, "Yard")] {
+                if front.desk == d { strong(p, label, Do::Desk(d)) } else { plain(p, label, Do::Desk(d)) }
+            }
+        });
+        match front.desk {
+            Desk::Market => market(p, life, drift),
+            Desk::Yard => yard(p, life),
+        }
+    });
+    // The pilot's side of the counter.
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(40), top: px(40), width: px(330), ..col(12.0) })).with_children(|p| {
+        if let Some((i, l)) = tutor.lesson() {
+            p.spawn(panel(Node { padding: pad(20.0, 16.0), ..col(6.0) })).with_children(|p| {
+                p.spawn(text(format!("Lesson {} of {}: {}", i + 1, LESSONS.len(), l.title), bold(16.0), AMBER));
+                p.spawn(text(l.text, body(15.0), PAPER));
+            });
+        } else if tutor.passed {
+            p.spawn(panel(Node { padding: pad(20.0, 16.0), ..col(6.0) })).with_children(|p| {
+                p.spawn(text("That is all there is to teach", bold(16.0), TEAL));
+                p.spawn(text("The rest is practice. The career you started is yours to keep.", body(15.0), PAPER));
+            });
+        }
+        p.spawn(panel(Node { padding: pad(20.0, 18.0), ..col(9.0) })).with_children(|p| {
+            p.spawn(text(credits(life.credits), head(46.0), AMBER));
+            p.spawn(text("credits", body(14.0), MUTED)).insert(Node { margin: UiRect::top(px(-14)), ..default() });
+            let line = |p: &mut ChildSpawnerCommands, k: &str, v: String| {
+                p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(10.0) }).with_children(|p| {
+                    p.spawn(text(k, body(15.0), MUTED));
+                    p.spawn(text(v, bold(15.0), PAPER));
+                });
+            };
+            line(p, "Rank", life.rank().into());
+            if let Some((next, t)) = life.next_rank() {
+                p.spawn((Node { height: px(3), ..default() }, BackgroundColor(INK_3))).with_child((Node { width: percent(t * 100.0), height: px(3), ..default() }, BackgroundColor(TEAL)));
+                line(p, "Next", next.into());
+            }
+            line(p, "Hold", format!("{} of {}", life.loaded(), life.space()));
+            line(p, "Fuel", format!("{:.1} of {:.1} ly", life.fuel, life.range()));
+            line(p, "Hull", format!("{:.0}%", life.hull * 100.0));
+            line(p, "Day", format!("{:.0}", life.day + 1.0));
+        });
+        let (fuel, hull) = life.service_price();
+        let wide = Node { width: percent(100), padding: pad(18.0, 12.0), ..default() };
+        if fuel + hull > 0 {
+            let what = match (fuel > 0, hull > 0) { (true, true) => "Refuel and repair", (true, false) => "Refuel", _ => "Repair" };
+            p.spawn(button(Do::Service, wide.clone(), INK_2, INK_3)).with_child(text(format!("{what}, {} credits", credits(fuel + hull)), bold(16.0), PAPER));
+        }
+        p.spawn(button(Do::Open(Sheet::Chart), wide.clone(), INK_2, INK_3)).with_child(text("Chart", bold(16.0), PAPER));
+        if life.may_retire() {
+            p.spawn(button(Do::Open(Sheet::Retire), wide.clone(), INK_2, INK_3)).with_child(text("Retire", bold(16.0), TEAL));
+        }
+        p.spawn(button(Do::Launch, wide, AMBER, Color::srgb(1.0, 0.78, 0.46))).with_child(text("Launch", bold(18.0), DARK));
+        p.spawn(row(8.0)).with_children(|p| {
+            plain(p, "Settings", Do::Open(Sheet::Settings));
+            plain(p, "Start screen", Do::ToTitle);
+        });
+        p.spawn(row(8.0)).with_children(|p| {
+            plain(p, "About", Do::Open(Sheet::About));
+            plain(p, "Quit", Do::Open(Sheet::Quit));
+        });
+    });
+    notes_column(p, false);
+}
+
+const COLS: [f32; 5] = [210.0, 76.0, 84.0, 84.0, 124.0];
+
+fn market(p: &mut ChildSpawnerCommands, life: &Career, drift: &Drift) {
+    let counter = Counter { system: &drift.0.systems[life.system], index: life.system, day: life.day };
+    let cell = |p: &mut ChildSpawnerCommands, w: f32, s: String, f: TextFont, c: Color, right: bool| {
+        p.spawn(Node { width: px(w), flex_shrink: 0.0, justify_content: if right { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, ..default() }).with_child(text(s, f, c));
+    };
+    p.spawn(panel(Node { padding: pad(20.0, 14.0), ..col(3.0) })).with_children(|p| {
+        p.spawn(row(8.0)).with_children(|p| {
+            for (i, h) in ["Goods", "In stock", "Buy at", "Sell at", "You hold"].into_iter().enumerate() {
+                cell(p, COLS[i], h.into(), body(14.0), MUTED, i > 0);
+            }
+        });
+        for (k, good) in GOODS.iter().enumerate() {
+            let (stock, held) = (counter.stock(k, &life.shifts), life.hold[k]);
+            let (ask, bid) = (counter.ask(k, &life.shifts), counter.bid(k, &life.shifts));
+            p.spawn(Node { height: px(38), border: UiRect::top(px(1)), ..row(8.0) }).insert(BorderColor::all(LINE)).with_children(|p| {
+                cell(p, COLS[0], good.name.into(), bold(17.0), if good.illicit { RED } else { PAPER }, false);
+                cell(p, COLS[1], stock.to_string(), body(16.0), if stock == 0 { MUTED } else { PAPER }, true);
+                cell(p, COLS[2], credits(ask), body(16.0), PAPER, true);
+                // Selling at a profit shows in green, at a loss in red.
+                let tint = match life.cost(k) { Some(c) if bid > c => TEAL, Some(c) if bid < c => RED, _ => PAPER };
+                cell(p, COLS[3], credits(bid), body(16.0), tint, true);
+                let holding = match life.cost(k) { Some(c) if c > 0 => format!("{held} at {}", credits(c)), Some(_) => format!("{held}, found"), None => "–".into() };
+                cell(p, COLS[4], holding, body(16.0), if held > 0 { PAPER } else { MUTED }, true);
+                p.spawn(Node { margin: UiRect::left(px(14)), ..row(5.0) }).with_children(|p| {
+                    let small = Node { width: px(54), padding: pad(0.0, 5.0), ..default() };
+                    for (label, what, open) in [("Buy", Do::Buy(k, 1), stock > 0), ("Buy 5", Do::Buy(k, 5), stock > 0), ("Sell", Do::Sell(k, 1), held > 0), ("All", Do::Sell(k, 999), held > 0)] {
+                        if open {
+                            p.spawn(button(what, small.clone(), INK_2, INK_3)).with_child(text(label, bold(14.0), PAPER));
+                        } else {
+                            p.spawn(Node { width: px(54), justify_content: JustifyContent::Center, ..default() }).with_child(text(label, bold(14.0), MUTED.with_alpha(0.35)));
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn yard(p: &mut ChildSpawnerCommands, life: &Career) {
+    p.spawn(panel(Node { padding: pad(20.0, 8.0), ..col(0.0) })).with_children(|p| {
+        for (i, f) in Fitting::ALL.into_iter().enumerate() {
+            let owned = life.fitted(f);
+            p.spawn(Node { height: px(78), border: UiRect::top(px(if i == 0 { 0 } else { 1 })), justify_content: JustifyContent::SpaceBetween, ..row(16.0) }).insert(BorderColor::all(LINE)).with_children(|p| {
+                p.spawn(col(2.0)).with_children(|p| {
+                    p.spawn(row(12.0)).with_children(|p| {
+                        p.spawn(text(f.label(), bold(19.0), PAPER));
+                        p.spawn(row(4.0)).with_children(|p| {
+                            for t in 0..f.tiers() {
+                                p.spawn((Node { width: px(18), height: px(6), ..default() }, BackgroundColor(if t < owned { TEAL } else { INK_3 })));
+                            }
+                        });
+                    });
+                    p.spawn(text(f.blurb(), body(16.0), MUTED));
+                });
+                if owned >= f.tiers() {
+                    faint(p, "Fitted");
+                } else if life.credits < f.price(owned) {
+                    faint(p, &format!("{} credits", credits(f.price(owned))));
+                } else {
+                    strong(p, &format!("Fit for {}", credits(f.price(owned))), Do::Fit(f));
+                }
+            });
+        }
+    });
+}
+
+const MAP: f32 = 700.0;
+
+fn chart(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Drift, course: &Course) {
+    let g = &drift.0;
+    let reach = g.systems.iter().map(|s| s.at[0].abs().max(s.at[2].abs())).fold(1.0, f32::max) + 2.0;
+    let flat = |i: usize| Vec2::new(g.systems[i].at[0], g.systems[i].at[2]);
+    // Up close the player is in the middle. From afar the whole Drift fits.
+    let (middle, scale) = if front.wide { (Vec2::ZERO, MAP * 0.5 / reach) } else { (flat(life.system), MAP * 0.5 / (life.range() * 1.9)) };
+    let place = |i: usize| (flat(i) - middle) * scale + MAP * 0.5;
+    let inside = |at: Vec2| at.x > 8.0 && at.y > 8.0 && at.x < MAP - 8.0 && at.y < MAP - 8.0;
+    let route = front.picked.and_then(|to| g.route(life.system, to, life.range()));
+    dialog(p, MAP + 450.0, |p| {
+        p.spawn(Node { align_items: AlignItems::Stretch, ..row(30.0) }).with_children(|p| {
+            p.spawn((Node { width: px(MAP), height: px(MAP), flex_shrink: 0.0, overflow: Overflow::clip(), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(Color::srgba(0.01, 0.012, 0.02, 0.9)))).with_children(|p| {
+                let here = place(life.system);
+                for (range, tint) in [(life.range(), LINE), (life.fuel, AMBER.with_alpha(0.55))] {
+                    let r = range * scale;
+                    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(here.x - r), top: px(here.y - r), width: px(r * 2.0), height: px(r * 2.0), border: UiRect::all(px(1.5)), border_radius: BorderRadius::MAX, ..default() }, BorderColor::all(tint)));
+                }
+                for leg in route.iter().flat_map(|r| r.windows(2)) {
+                    let (a, b) = (place(leg[0]), place(leg[1]));
+                    let (mid, d) = ((a + b) / 2.0, b - a);
+                    p.spawn((
+                        Pickable::IGNORE,
+                        Node { position_type: PositionType::Absolute, left: px(mid.x - d.length() / 2.0), top: px(mid.y - 1.0), width: px(d.length()), height: px(2), ..default() },
+                        UiTransform::from_rotation(Rot2::radians(d.y.atan2(d.x))),
+                        BackgroundColor(TEAL.with_alpha(0.75)),
+                    ));
+                }
+                // The most useful names go first. Any that would cover another is left out.
+                let near = |i: usize| g.distance(life.system, i) <= life.range();
+                let on_route = |i: usize| route.as_ref().is_some_and(|r| r.contains(&i));
+                let mut order: Vec<usize> = (0..g.systems.len()).filter(|&i| inside(place(i))).collect();
+                order.sort_by(|&a, &b| {
+                    let rank = |i: usize| if i == life.system { 0 } else if front.picked == Some(i) { 1 } else if on_route(i) { 2 } else if near(i) { 3 } else { 4 };
+                    rank(a).cmp(&rank(b)).then(g.distance(life.system, a).total_cmp(&g.distance(life.system, b)))
+                });
+                let mut taken: Vec<Rect> = Vec::new();
+                for &i in &order {
+                    let must = i == life.system || front.picked == Some(i) || on_route(i);
+                    if front.wide && !must {
+                        continue;
+                    }
+                    let (at, name) = (place(i), &g.systems[i].name);
+                    let wide = name.len() as f32 * 7.6 + 6.0;
+                    let spots = [Vec2::new(10.0, -10.0), Vec2::new(-10.0 - wide, -10.0), Vec2::new(-wide / 2.0, 9.0), Vec2::new(-wide / 2.0, -28.0)];
+                    let fits = |r: &Rect| r.min.x > 0.0 && r.max.x < MAP && taken.iter().all(|t| t.intersect(*r).is_empty()) && !order.iter().any(|&o| o != i && r.contains(place(o)));
+                    let boxes = spots.map(|o| Rect::from_corners(at + o, at + o + Vec2::new(wide, 19.0)));
+                    let Some(r) = boxes.iter().find(|r| fits(r)).or(must.then_some(&boxes[0])).copied() else { continue };
+                    taken.push(r);
+                    let tint = if i == life.system { AMBER } else if front.picked == Some(i) { TEAL } else if near(i) { PAPER } else { MUTED.with_alpha(0.7) };
+                    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(r.min.x), top: px(r.min.y), ..default() })).with_child(text(name.clone(), body(14.0), tint));
+                }
+                for &i in &order {
+                    let s = &g.systems[i];
+                    let at = place(i);
+                    let c = crate::sky::black_body(s.kelvin);
+                    let seen = life.record.visited.contains(&i);
+                    let size = if i == life.system || front.picked == Some(i) { 13.0 } else if front.wide { 6.5 } else { 9.0 };
+                    let tint = Color::from(LinearRgba::WHITE.mix(&c, 0.75)).with_alpha(if seen { 1.0 } else { 0.72 });
+                    p.spawn((Button, Act(Do::Pick(i)), Name::new(s.name.clone()), Hovered::default(), Node { position_type: PositionType::Absolute, left: px(at.x - 11.0), top: px(at.y - 11.0), width: px(22), height: px(22), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }))
+                        .with_child((Pickable::IGNORE, Node { width: px(size), height: px(size), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(tint)));
+                }
+            });
+            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, flex_grow: 1.0, flex_basis: px(0), ..col(14.0) }).with_children(|p| {
+                p.spawn(col(14.0)).with_children(|p| {
+                    p.spawn(text("The Sallow Drift", head(38.0), PAPER));
+                    match front.picked.filter(|i| *i != life.system) {
+                        None => {
+                            p.spawn(text("Pick a system. The outer circle is as far as your drive can jump, the amber one is as far as your fuel goes.", body(16.0), PAPER));
+                        }
+                        Some(i) => {
+                            let s = &g.systems[i];
+                            p.spawn(col(2.0)).with_children(|p| {
+                                p.spawn(text(s.name.clone(), bold(24.0), TEAL));
+                                p.spawn(text(format!("{}: {}.", s.trade.label(), s.trade.blurb()), body(16.0), PAPER));
+                            });
+                            p.spawn(col(6.0)).with_children(|p| {
+                                let jumps = route.as_ref().map_or("no way there".into(), |r| if r.len() == 2 { "1 jump".into() } else { format!("{} jumps", r.len() - 1) });
+                                for (k, v, c) in [
+                                    ("Distance", format!("{:.1} ly", g.distance(life.system, i)), PAPER),
+                                    ("Route", jumps, PAPER),
+                                    ("Order", s.order_label().to_string(), if s.order < 0.2 { RED } else if s.order < 0.45 { AMBER } else { PAPER }),
+                                    ("Visited", if life.record.visited.contains(&i) { "yes" } else { "no" }.to_string(), PAPER),
+                                ] {
+                                    p.spawn(row(10.0)).with_children(|p| {
+                                        p.spawn(Node { width: px(84), ..default() }).with_child(text(k, body(15.0), MUTED));
+                                        p.spawn(text(v, bold(15.0), c));
+                                    });
+                                }
+                            });
+                            if let Some(first) = route.as_ref().and_then(|r| r.get(1)).filter(|f| **f != i) {
+                                p.spawn(text(format!("First stop: {}.", g.systems[*first].name), body(15.0), MUTED));
+                            }
+                        }
+                    }
+                });
+                p.spawn(row(10.0)).with_children(|p| {
+                    if route.as_ref().is_some_and(|r| r.len() > 1) {
+                        strong(p, "Set course", Do::Plot);
+                    } else if course.to.is_some() {
+                        faint(p, "Course set");
+                    }
+                    plain(p, if front.wide { "Nearby" } else { "Whole Drift" }, Do::Zoom);
+                    plain(p, "Close", Do::Close);
+                });
+            });
+        });
+    });
+}
+
+// --- HUD ------------------------------------------------------------------------
+
+/// In flight the messages stand above the ship, clear of its engines.
+fn notes_column(p: &mut ChildSpawnerCommands, flying: bool) {
+    let (top, bottom) = if flying { (px(104), Val::Auto) } else { (Val::Auto, px(26)) };
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, top, bottom, width: percent(100), align_items: AlignItems::Center, ..col(3.0) })).with_children(|p| {
+        for i in 0..3 {
+            p.spawn((text("", bold(17.0), PAPER), LogLine(i), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+        }
+    });
+}
+
+fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
+    let gauge = |p: &mut ChildSpawnerCommands, label: &str, bar: Bar, tint: Color| {
+        p.spawn(row(10.0)).with_children(|p| {
+            p.spawn(Node { width: px(62), ..default() }).with_child(text(label, body(14.0), MUTED));
+            p.spawn((Node { width: px(190), height: px(7), ..default() }, BackgroundColor(Color::srgba(0.5, 0.55, 0.65, 0.20))))
+                .with_child((bar, Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(tint)));
+        });
+    };
+    let corner = |left: bool| Node {
+        position_type: PositionType::Absolute,
+        bottom: px(26),
+        left: if left { px(30) } else { Val::Auto },
+        right: if left { Val::Auto } else { px(30) },
+        padding: pad(18.0, 14.0),
+        ..col(8.0)
+    };
+    p.spawn((Pickable::IGNORE, panel(corner(true)))).with_children(|p| {
+        gauge(p, "Shield", Bar::Shield, TEAL);
+        gauge(p, "Hull", Bar::Hull, PAPER);
+        gauge(p, "Heat", Bar::Heat, AMBER);
+    });
+    p.spawn((Pickable::IGNORE, panel(corner(false)))).with_children(|p| {
+        p.spawn(Node { align_items: AlignItems::Baseline, ..row(8.0) }).with_children(|p| {
+            p.spawn((text("0", head(40.0), PAPER), Live::Speed));
+            p.spawn(text("m/s", body(14.0), MUTED));
+        });
+        gauge(p, "Throttle", Bar::Throttle, AMBER);
+        gauge(p, "Fuel", Bar::Fuel, TEAL);
+    });
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(34), top: px(24), ..default() })).with_child((text("", bold(16.0), PAPER), Live::Purse, TextLayout::justify(Justify::Right), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, top: px(22), width: percent(100), align_items: AlignItems::Center, ..col(4.0) })).with_children(|p| {
+        p.spawn((text("", head(28.0), PAPER), Live::Course, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+        p.spawn((text("", bold(18.0), AMBER), Live::Berth, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+    });
+    if lesson {
+        p.spawn((Pickable::IGNORE, panel(Node { position_type: PositionType::Absolute, left: px(30), top: px(28), width: px(400), padding: pad(22.0, 18.0), ..col(8.0) }))).with_children(|p| {
+            p.spawn((text("", bold(18.0), AMBER), Live::LessonTitle));
+            p.spawn((text("", body(16.0), PAPER), Live::LessonText));
+            p.spawn((text("", bold(16.0), TEAL), Live::LessonKeys));
+            p.spawn((Node { width: percent(100), height: px(3), ..default() }, BackgroundColor(INK_3))).with_child((Bar::Lesson, Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(TEAL)));
+            p.spawn(text("K ends the lessons", body(13.0), MUTED));
+        });
+    }
+    // Crosshair: four ticks around an open middle.
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: percent(50), top: percent(50), ..default() })).with_children(|p| {
+        for (x, y, w, h) in [(-22.0, -1.0, 11.0, 2.0), (11.0, -1.0, 11.0, 2.0), (-1.0, 11.0, 2.0, 11.0), (-1.0, -18.0, 2.0, 7.0)] {
+            p.spawn((Node { position_type: PositionType::Absolute, left: px(x), top: px(y), width: px(w), height: px(h), ..default() }, BackgroundColor(PAPER.with_alpha(0.85))));
+        }
+    });
+    let spot = |size: f32, round: bool, tint: Color, line: f32| {
+        (
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            Node { position_type: PositionType::Absolute, width: px(size), height: px(size), border: UiRect::all(px(line)), border_radius: if round { BorderRadius::MAX } else { BorderRadius::all(px(2)) }, ..default() },
+            BorderColor::all(tint),
+        )
+    };
+    p.spawn((Mark::Stick, spot(9.0, true, AMBER, 2.0)));
+    p.spawn((Mark::Lead, spot(18.0, true, AMBER, 2.0)));
+    p.spawn((Mark::Station, spot(16.0, false, TEAL, 2.0), UiTransform::from_rotation(Rot2::degrees(45.0))));
+    for i in 0..8 {
+        p.spawn((Mark::Crate(i), spot(10.0, false, AMBER, 2.0), UiTransform::from_rotation(Rot2::degrees(45.0))));
+        // Threats sit on a ring around the crosshair, pointing at whoever is out there.
+        p.spawn((Mark::Threat(i), Pickable::IGNORE, Visibility::Hidden, Node { position_type: PositionType::Absolute, width: px(26), height: px(5), border_radius: BorderRadius::all(px(2)), ..default() }, UiTransform::default(), BackgroundColor(RED)));
+    }
+    p.spawn((Mark::Target, spot(64.0, false, RED, 1.5))).with_child((
+        Pickable::IGNORE,
+        Node { position_type: PositionType::Absolute, left: percent(100), top: px(-2), margin: UiRect::left(px(10)), width: px(170), ..col(4.0) },
+        children![
+            (text("", bold(15.0), PAPER), Live::TargetName),
+            (Node { width: px(110), height: px(4), ..default() }, BackgroundColor(INK_3), children![(Bar::TargetShield, Node { height: percent(100), ..default() }, BackgroundColor(TEAL))]),
+            (Node { width: px(110), height: px(4), ..default() }, BackgroundColor(INK_3), children![(Bar::TargetHull, Node { height: percent(100), ..default() }, BackgroundColor(PAPER))]),
+        ],
+    ));
+    notes_column(p, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn live_text(
+    mut texts: Query<(&mut Text, &Live)>,
+    life: Res<Life>,
+    drift: Res<Drift>,
+    course: Res<Course>,
+    traffic: Res<Traffic>,
+    tutor: Res<Tutor>,
+    target: Res<Target>,
+    hands: Res<Hands>,
+    player: Query<(&Transform, &Motion), With<Player>>,
+    ships: Query<(&Transform, &Side)>,
+    picture: Option<Res<crate::picture::Picture>>,
+    stats: Res<DiagnosticsStore>,
+) {
+    if texts.is_empty() {
+        return;
+    }
+    let me = player.single().ok();
+    let rate = stats.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|d| d.average()).unwrap_or(0.0);
+    for (mut text, live) in &mut texts {
+        let now = match live {
+            Live::Speed => me.map_or(String::new(), |(_, m)| format!("{:.0}", m.velocity.length())),
+            Live::Purse => format!("{} credits\n{}\nHold {} of {}", credits(life.0.credits), life.0.rank(), life.0.loaded(), life.0.space()),
+            Live::Course => match (course.leap, course.to) {
+                (Leap::Charging(t), Some(to)) => format!("Jumping to {} in {:.0}", drift.0.systems[to].name, (4.0 - t).ceil()),
+                (Leap::Tunnel(_), _) => String::new(),
+                (_, Some(to)) => format!("{}, {:.1} ly", drift.0.systems[to].name, drift.0.distance(life.0.system, to)),
+                _ => String::new(),
+            },
+            Live::Berth => match (traffic.berth.0, hands.hired) {
+                _ if traffic.wanted => "Wardens hostile. No berth here.".into(),
+                (_, true) => "Berthing pilot flying. B to take over.".into(),
+                // No advice on arriving to someone on the way out.
+                _ if me.is_some_and(|(_, m)| m.velocity.z < 0.0) => String::new(),
+                (Berth::TooFast, _) => "Too fast. Below 45.".into(),
+                (Berth::Crooked, _) => "Nose towards the station.".into(),
+                (Berth::Lane, _) => "In the lane.".into(),
+                _ => String::new(),
+            },
+            Live::TargetName => match (target.0.and_then(|t| ships.get(t).ok()), me) {
+                (Some((t, side)), Some((m, _))) => {
+                    let name = match side { Side::Raider if tutor.step == Some(4) => "Practice drone", Side::Raider => "Burr, raider", Side::Warden => "Lantern, warden", Side::Hauler => "Drayman, hauler", Side::Player => "" };
+                    format!("{name}\n{:.0} m", t.translation.distance(m.translation))
+                }
+                _ => String::new(),
+            },
+            Live::LessonTitle => tutor.lesson().map_or(String::new(), |(i, l)| format!("{} of {}  {}", i + 1, LESSONS.len(), l.title)),
+            Live::LessonText => tutor.lesson().map_or(String::new(), |(_, l)| l.text.into()),
+            Live::LessonKeys => tutor.lesson().map_or(String::new(), |(_, l)| l.keys.into()),
+            Live::Rate => format!("{rate:.0} pictures a second"),
+            Live::Picture => picture.as_ref().map_or(String::new(), |p| format!("Now drawing {}, {rate:.0} pictures a second.", p.describe())),
+        };
+        if text.0 != now {
+            text.0 = now;
+        }
+    }
+}
+
+fn bars(mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar)>, life: Res<Life>, hands: Res<Hands>, tutor: Res<Tutor>, target: Res<Target>, player: Query<&Ship, With<Player>>, ships: Query<&Ship>) {
+    let me = player.single().ok();
+    let them = target.0.and_then(|t| ships.get(t).ok());
+    for (mut node, mut tint, bar) in &mut bars {
+        let hull = |s: &Ship| s.hull / s.hull_max;
+        let shield = |s: &Ship| s.shield / s.shield_max;
+        let v = match bar {
+            Bar::Hull => me.map_or(0.0, hull),
+            Bar::Shield => me.map_or(0.0, shield),
+            Bar::Heat => me.map_or(0.0, |s| s.heat),
+            Bar::Throttle => hands.throttle,
+            Bar::Fuel => life.0.fuel / life.0.range(),
+            Bar::TargetHull => them.map_or(0.0, hull),
+            Bar::TargetShield => them.map_or(0.0, shield),
+            Bar::Lesson => tutor.done,
+        };
+        node.width = percent(v.clamp(0.0, 1.0) * 100.0);
+        match bar {
+            Bar::Hull => tint.0 = if v < 0.35 { RED } else { PAPER },
+            Bar::Heat => tint.0 = if me.is_some_and(|s| s.jammed) { RED } else { AMBER },
+            _ => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn marks(
+    camera: Single<(&Camera, &Transform), With<MainCamera>>,
+    hands: Res<Hands>,
+    target: Res<Target>,
+    player: Query<(&Transform, &Motion), With<Player>>,
+    ships: Query<(Entity, &Transform, &Motion, &Side), With<Ship>>,
+    pods: Query<&Transform, With<Pod>>,
+    mut marks: Query<(&Mark, &mut Node, &mut Visibility, &mut UiTransform, &mut BorderColor)>,
+    mut threats: Query<&mut BackgroundColor, With<Mark>>,
+) {
+    let _ = &mut threats;
+    let Ok((me, motion)) = player.single() else { return };
+    let (camera, eye) = *camera;
+    let Some(size) = camera.logical_viewport_size() else { return };
+    let eye_global = GlobalTransform::from(*eye);
+    let project = |at: Vec3| {
+        let ahead = (at - eye.translation).dot(*eye.forward()) > 0.0;
+        camera.world_to_viewport(&eye_global, at).ok().filter(|p| ahead && p.x > 0.0 && p.y > 0.0 && p.x < size.x && p.y < size.y)
+    };
+    // Direction on screen towards something that may be behind.
+    let bearing = |at: Vec3| {
+        let v = eye.rotation.inverse() * (at - eye.translation);
+        Vec2::new(v.x, -v.y).normalize_or(Vec2::Y)
+    };
+    let mut foes: Vec<_> = ships.iter().filter(|(_, _, _, s)| **s == Side::Raider).map(|(_, t, ..)| t.translation).collect();
+    foes.sort_by(|a, b| a.distance(me.translation).total_cmp(&b.distance(me.translation)));
+    let crates: Vec<Vec3> = pods.iter().map(|t| t.translation).filter(|t| t.distance(me.translation) < 2500.0).take(8).collect();
+    let chosen = target.0.and_then(|t| ships.get(t).ok());
+
+    for (mark, mut node, mut seen, mut turn, mut border) in &mut marks {
+        let half = |n: &Node| match n.width { Val::Px(w) => w / 2.0, _ => 0.0 };
+        let spot = match mark {
+            Mark::Stick => (hands.stick.length() > 0.03).then(|| size / 2.0 + hands.stick * 120.0),
+            Mark::Target => chosen.and_then(|(_, t, _, side)| {
+                *border = BorderColor::all(if *side == Side::Raider { RED } else { TEAL });
+                let near = (3200.0 / t.translation.distance(me.translation).max(1.0) * 6.0).clamp(34.0, 190.0);
+                node.width = px(near);
+                node.height = px(near);
+                project(t.translation)
+            }),
+            Mark::Lead => chosen.filter(|c| *c.3 == Side::Raider && c.1.translation.distance(me.translation) < 1100.0).and_then(|(_, t, m, _)| {
+                flight::lead(me.translation, t.translation, m.velocity - motion.velocity, SHOT_SPEED).and_then(project)
+            }),
+            Mark::Station => project(STATION).filter(|_| me.translation.distance(STATION) > 400.0),
+            Mark::Crate(i) => crates.get(*i).copied().and_then(project),
+            Mark::Threat(i) => foes.get(*i).filter(|f| project(**f).is_none_or(|p| p.distance(size / 2.0) > 190.0)).map(|f| {
+                let d = bearing(*f);
+                turn.rotation = Rot2::radians(d.y.atan2(d.x) + std::f32::consts::FRAC_PI_2);
+                size / 2.0 + d * 170.0
+            }),
+        };
+        match spot {
+            Some(at) => {
+                let (w, h) = (half(&node), match node.height { Val::Px(h) => h / 2.0, _ => 0.0 });
+                node.left = px(at.x - w);
+                node.top = px(at.y - h);
+                seen.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                seen.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}
+
+fn log(time: Res<Time<Real>>, mut log: ResMut<Log>, mut notes: MessageReader<Note>, mut lines: Query<(&mut Text, &mut TextColor, &LogLine)>) {
+    let now = time.elapsed_secs();
+    for n in notes.read() {
+        // Repeating yourself does not make it more true.
+        log.0.retain(|(t, _)| *t != n.0);
+        log.0.push((n.0.clone(), now));
+    }
+    log.0.retain(|(_, at)| now - at < 6.0);
+    let extra = log.0.len().saturating_sub(3);
+    log.0.drain(..extra);
+    for (mut text, mut tint, line) in &mut lines {
+        let (now_text, alpha) = log.0.get(line.0).map_or((String::new(), 0.0), |(t, at)| (t.clone(), ((6.0 - (now - at)) / 1.2).clamp(0.0, 1.0)));
+        if text.0 != now_text {
+            text.0 = now_text;
+        }
+        tint.0 = PAPER.with_alpha(alpha);
+    }
+}
+
+fn skins(mut q: Query<(&Hovered, Has<Pressed>, &Skin, &mut BackgroundColor)>) {
+    for (h, pressed, skin, mut bg) in &mut q {
+        let want = if pressed { skin.0.mix(&Color::BLACK, 0.25) } else if h.get() { skin.1 } else { skin.0 };
+        bg.set_if_neq(BackgroundColor(want));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credits_are_grouped_in_thousands() {
+        assert_eq!([0, 999, 1_000, 1_234_567, -4_200].map(credits), ["0", "999", "1 000", "1 234 567", "-4 200"]);
+    }
+}

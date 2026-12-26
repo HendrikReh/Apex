@@ -4,3 +4,11 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Rust
+/target
+
+# Blender backups
+*.blend1
+/shots
+/dist

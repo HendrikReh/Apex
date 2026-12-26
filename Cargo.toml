@@ -1,0 +1,28 @@
+[package]
+name = "apex"
+version = "0.1.0"
+edition = "2024"
+description = "Apex: an original open-ended space trading and combat game"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[dependencies]
+bevy = { version = "0.20.1", features = ["bluenoise_texture", "area_light_luts", "system_font_discovery"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The same versions Bevy uses.
+accesskit = "0.24"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+
+# Optimise dependencies even in dev builds; Bevy is unusably slow otherwise.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4

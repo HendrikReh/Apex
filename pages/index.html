@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apex · Start with a small ship. End with a name.</title>
+  <meta name="description" content="An open-ended space trading and combat game for Macs with Apple silicon: 240 star systems, dogfights, manual docking and a tutorial that teaches by doing.">
+  <meta name="theme-color" content="#07090f">
+  <link rel="canonical" href="https://hendrikreh.github.io/Apex/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Apex · Start with a small ship. End with a name.">
+  <meta property="og:description" content="An open-ended space trading and combat game for Macs with Apple silicon.">
+  <meta property="og:url" content="https://hendrikreh.github.io/Apex/">
+  <meta property="og:image" content="https://hendrikreh.github.io/Apex/assets/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A ring station in front of a blue planet, half in shadow.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="wrap bar">
+    <a class="brand" href="#top"><img src="assets/logo.svg" alt="" width="40" height="40">Apex</a>
+    <nav aria-label="Main menu">
+      <a href="#trade">Trade</a>
+      <a href="#fight">Fight</a>
+      <a href="#ships">Ships</a>
+      <a href="#worlds">Worlds</a>
+      <a href="#install">Install</a>
+      <a class="outline" href="https://github.com/HendrikReh/Apex">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <figure id="film">
+        <video poster="assets/flight.webp" width="1280" height="720" muted loop playsinline preload="metadata" aria-label="A ring station in front of a blue planet. A small ship shoots down a raider, then jumps to another star through a tunnel of light.">
+          <source src="assets/flight.mp4" type="video/mp4">
+        </video>
+      </figure>
+      <div class="wrap intro">
+        <h1 id="headline">Start with a small ship. End with a&nbsp;name.</h1>
+        <p class="pitch">Apex is an open-ended space trading and combat game for Macs with Apple silicon. Six hundred credits, sixteen crates of room, 240 star systems. What you make of it is up to you.</p>
+        <div class="actions">
+          <a class="button" href="#install">Install it</a>
+          <button class="quiet" type="button" id="toggle" hidden>Pause film</button>
+        </div>
+        <p class="note">Filmed in the game, with the interface switched off.</p>
+      </div>
+    </section>
+
+    <section class="wrap split" id="trade" aria-labelledby="trade-title">
+      <div>
+        <h2 id="trade-title">Buy low, jump, sell high</h2>
+        <p>Orchards need machinery. Foundries are always hungry for reactor salt. Every station has its own shelves and its own prices, and what you buy or sell moves them.</p>
+        <p>Profit goes into the ship: a longer hold, tuned lances, a second shield loop, a drive that reaches further. Unstamped crates pay best, until a warden looks into your hold.</p>
+      </div>
+      <a class="shot" href="assets/market.webp"><img src="assets/market.webp" alt="The market at Underlamp: twelve goods with stock, buying and selling price, and buttons to trade" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="wrap split flip" aria-labelledby="chart-title">
+      <div>
+        <h2 id="chart-title">240 systems, no fixed path</h2>
+        <p>The chart shows how far your drive will carry you and finds the way to anywhere further out. Every new career draws a new Sallow Drift, and there is always a route through it.</p>
+      </div>
+      <a class="shot" href="assets/chart.webp"><img src="assets/chart.webp" alt="The star chart: named systems around the player, a circle for the jump range and a plotted route" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="wrap split" id="fight" aria-labelledby="fight-title">
+      <div>
+        <h2 id="fight-title">Cut the assist and keep sliding</h2>
+        <p>The flight computer keeps your ship pointed where it is going. Hold Space and it lets go: turn round at full speed and shoot at whoever is behind you.</p>
+        <p>Lances run hot, shields come back only when you are left alone, and wrecks leave crates behind for whoever scoops them up.</p>
+        <p>Three levels of difficulty decide how many raiders come, how well they aim and how hard they hit.</p>
+      </div>
+      <a class="shot" href="assets/fight.webp"><img src="assets/fight.webp" alt="A fireball where a raider was, and a second raider in the target bracket" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="wrap" id="ships" aria-labelledby="ships-title">
+      <h2 id="ships-title">Who you will meet out there</h2>
+      <ul class="cast">
+        <li>
+          <img src="assets/saltwing.webp" alt="The Saltwing, a white ship with an engine pod on an outrigger" width="900" height="600" loading="lazy">
+          <h3>Saltwing</h3>
+          <p>Yours. A lopsided little hauler with one engine out on a boom, two lances and room for sixteen crates.</p>
+        </li>
+        <li>
+          <img src="assets/burr.webp" alt="The Burr, a rust-red ship with three curved prongs" width="900" height="600" loading="lazy">
+          <h3>Burr</h3>
+          <p>Raiders fly these. Light, quick, and all prongs. When a Burr has had enough it runs, so do not let it.</p>
+        </li>
+        <li>
+          <img src="assets/drayman.webp" alt="The Drayman, a long freighter strung with cargo tanks" width="900" height="600" loading="lazy">
+          <h3>Drayman</h3>
+          <p>The slow backbone of the Drift. Shoot one and the wardens will remember your name for the wrong reasons.</p>
+        </li>
+        <li>
+          <img src="assets/lantern.webp" alt="The Lantern, a white patrol ship with two long guns" width="900" height="600" loading="lazy">
+          <h3>Lantern</h3>
+          <p>Wardens keep order from these, and now and then they look into your hold.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="wrap" id="worlds" aria-labelledby="worlds-title">
+      <h2 id="worlds-title">Somewhere different every time</h2>
+      <p class="lead">Planets, clouds, rings, nebulae and city lights are worked out on the graphics chip while you fly. None of them is a picture.</p>
+      <ul class="worlds">
+        <li><img src="assets/world-temperate.webp" alt="A blue planet with clouds and brown continents" width="800" height="450" loading="lazy"><h3>Temperate</h3></li>
+        <li><img src="assets/world-desert.webp" alt="A sand-coloured planet with wide rings" width="800" height="450" loading="lazy"><h3>Desert</h3></li>
+        <li><img src="assets/world-ember.webp" alt="A dark planet with glowing lava fields and a ring" width="800" height="450" loading="lazy"><h3>Ember</h3></li>
+        <li><img src="assets/world-giant.webp" alt="A banded gas giant" width="800" height="450" loading="lazy"><h3>Giant</h3></li>
+        <li><img src="assets/world-ice.webp" alt="A frozen planet, its cracks lit by a red star" width="800" height="450" loading="lazy"><h3>Ice</h3></li>
+        <li><img src="assets/world-dusk.webp" alt="City lights on the night side, the star just over the edge" width="800" height="450" loading="lazy"><h3>Night side</h3></li>
+        <li><img src="assets/world-rocks.webp" alt="Cratered asteroids in front of a violet nebula" width="800" height="450" loading="lazy"><h3>Drifting rocks</h3></li>
+        <li><img src="assets/world-station.webp" alt="A ring station above a planet" width="800" height="450" loading="lazy"><h3>The Spindle</h3></li>
+      </ul>
+    </section>
+
+    <section class="wrap split flip" aria-labelledby="lesson-title">
+      <div>
+        <h2 id="lesson-title">Learn it by flying it</h2>
+        <p>The first flight has ten short lessons, from turning the ship to selling your first crate. Each one ends when you have done the thing, not when you have read about it.</p>
+        <p>The career you start in the lessons is yours to keep. K skips the rest.</p>
+      </div>
+      <a class="shot" href="assets/lesson.webp"><img src="assets/lesson.webp" alt="The first lesson: a ship leaves the station between green ring lamps, a panel explains how to turn" width="1440" height="810" loading="lazy"></a>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <h2 id="install-title">Get it on your Mac</h2>
+        <p class="lead">There is no ready-made download. You build the app yourself with one command.</p>
+        <div class="columns">
+          <div>
+            <h3>What you need</h3>
+            <ul class="needs">
+              <li>a Mac with Apple silicon</li>
+              <li><a href="https://rustup.rs">Rust</a> 1.97.1 or newer</li>
+              <li>Apple’s command line tools</li>
+              <li>a mouse</li>
+            </ul>
+            <p>The first build takes several minutes, because the engine is built along with the game. Stuck? See the <a href="help.html">help page</a>.</p>
+          </div>
+          <ol class="commands">
+            <li>
+              <h3>Get the code</h3>
+              <div class="code"><pre tabindex="0"><code>git clone https://github.com/HendrikReh/Apex.git
+cd Apex</code></pre></div>
+            </li>
+            <li>
+              <h3>Build the app</h3>
+              <div class="code"><pre tabindex="0"><code>./tools/package.sh</code></pre></div>
+            </li>
+            <li>
+              <h3>Play</h3>
+              <div class="code"><pre tabindex="0"><code>open dist/Apex.app</code></pre></div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>© 2026 Hendrik Reh</span>
+      <a href="https://github.com/HendrikReh/Apex">Code</a>
+      <a href="https://github.com/HendrikReh/Apex/blob/main/LICENSE.md">Licence</a>
+      <a href="https://github.com/HendrikReh">Other projects</a>
+      <a href="help.html">Help</a>
+      <a href="privacy.html">Privacy</a>
+      <span class="legal">Free for noncommercial use under the PolyForm Noncommercial License 1.0.0. Built with Bevy, which is open source.</span>
+    </div>
+  </footer>
+</body>
+</html>
