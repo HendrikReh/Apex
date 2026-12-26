@@ -2,7 +2,7 @@
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would)
 //!   APEX_SYSTEM=12         which system to look at it in
@@ -252,7 +252,8 @@ pub fn walk(
             arrive.write(Arrive(place));
         }
         match (view.as_str(), step) {
-            ("ui-about", 0) => { out.write(Do::Open(Sheet::About)); }
+            ("ui-about" | "ui-copied", 0) => { out.write(Do::Open(Sheet::About)); }
+            ("ui-copied", 2) => { out.write(Do::Report); }
             ("ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty", 0) => {
                 out.write(Do::Open(Sheet::Settings));
                 out.write(Do::Tab(match view.as_str() { "ui-sound" => Tab::Sound, "ui-controls" => Tab::Controls, "ui-difficulty" => Tab::Difficulty, _ => Tab::Display }));
@@ -260,7 +261,7 @@ pub fn walk(
             ("ui-quit", 0) => { out.write(Do::Open(Sheet::Quit)); }
             ("ui-lesson", 0) => { out.write(Do::Lessons); }
             ("ui-learn", 0) => { out.write(Do::Lessons); }
-            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-quit" | "ui-lesson" | "ui-learn", _) => {}
+            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn", _) => {}
             (_, 0) => { out.write(Do::BeginAnyway); }
             ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
             ("ui-yard", 1) => {

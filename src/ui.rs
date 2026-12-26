@@ -100,6 +100,8 @@ pub enum Do {
     Retire,
     Tab(Tab),
     Set(Set),
+    /// Copies the details for a bug report.
+    Report,
 }
 
 /// What is on top of the current screen.
@@ -119,6 +121,8 @@ pub struct Front {
     /// The day this career was last saved, to say what quitting would lose. None before its first berth.
     saved_day: Option<f32>,
     pub off_disk: bool,
+    /// Whether the details for a bug report made it to the clipboard. None before anyone asked.
+    copied: Option<bool>,
 }
 
 #[derive(Component)]
@@ -179,7 +183,7 @@ impl Plugin for UiPlugin {
             .add_systems(Startup, |mut front: ResMut<Front>| front.has_save = !front.off_disk && Career::load(&Career::folder()).is_some())
             .add_systems(OnEnter(Screen::Docked), dock)
             .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
-            .add_systems(Update, (shortcuts, closing, looking_away, act, hold_time, grab_mouse, title_camera, redraw, live_text, bars, marks, log, skins).chain());
+            .add_systems(Update, (shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, live_text, bars, marks, log, skins).chain());
     }
 }
 
@@ -298,6 +302,7 @@ fn act(
             }
             Do::Open(sheet) => {
                 front.sheet = sheet;
+                front.copied = None;
                 if sheet == Sheet::Chart {
                     front.picked = course.to;
                 }
@@ -413,6 +418,39 @@ fn act(
             _ => {}
         }
     }
+}
+
+/// Puts what a bug report needs on the clipboard. It goes nowhere else.
+#[allow(clippy::too_many_arguments)]
+fn copy_report(
+    mut todo: MessageReader<Do>,
+    mut front: ResMut<Front>,
+    mut clipboard: ResMut<Clipboard>,
+    graphics: Option<Res<RenderAdapterInfo>>,
+    picture: Option<Res<crate::picture::Picture>>,
+    stats: Res<DiagnosticsStore>,
+    settings: Res<Settings>,
+    screen: Res<State<Screen>>,
+    life: Res<Life>,
+    drift: Res<Drift>,
+) {
+    if !todo.read().any(|d| *d == Do::Report) {
+        return;
+    }
+    let mut more: Vec<_> = picture.map(|p| ("Picture", p.describe())).into_iter().collect();
+    more.push(("Settings", settings.describe()));
+    // With the galaxy and the system, the place can be visited again.
+    let place = match screen.get() { Screen::Title => None, Screen::Flight => Some("in flight"), Screen::Docked => Some("at the station"), Screen::Over => Some("career over") };
+    more.extend(place.map(|at| ("Place", format!("galaxy {}, system {} ({}), day {:.0}, {at}", life.0.seed, life.0.system, drift.0.systems[life.0.system].name, life.0.day + 1.0))));
+    let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average());
+    let report = about::report(graphics.as_deref(), frame, &more);
+    front.copied = Some(if front.off_disk {
+        // Test runs keep their hands off the clipboard too.
+        info!("report:\n{report}");
+        true
+    } else {
+        clipboard.set_text(report).inspect_err(|e| warn!("could not copy: {e:?}")).is_ok()
+    });
 }
 
 /// Menus stop the clock.
@@ -545,8 +583,6 @@ fn redraw(
     settings: Res<Settings>,
     course: Res<Course>,
     graphics: Option<Res<RenderAdapterInfo>>,
-    picture: Option<Res<crate::picture::Picture>>,
-    stats: Res<DiagnosticsStore>,
     dev: Res<crate::dev::Dev>,
     mut last: Local<Option<(Screen, Sheet, u32, Option<usize>)>>,
 ) {
@@ -575,10 +611,7 @@ fn redraw(
             Sheet::None => {}
             Sheet::Pause => pause(p),
             Sheet::Chart => chart(p, &front, &life.0, &drift, &course),
-            Sheet::About => {
-                let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average());
-                about_dialog(p, graphics.as_deref(), picture.as_ref().map(|p| p.describe()), frame);
-            }
+            Sheet::About => about_dialog(p, graphics.as_deref(), front.copied),
             Sheet::Settings => settings_dialog(p, front.tab, &settings),
             Sheet::Quit => quit_dialog(p, *screen.get(), &front, &life.0),
             Sheet::Overwrite => dialog(p, 560.0, |p| {
@@ -737,7 +770,7 @@ fn title(p: &mut ChildSpawnerCommands, front: &Front) {
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(26), bottom: px(20), ..default() })).with_child(text(format!("Version {}   {}", about::VERSION, about::COPYRIGHT), body(14.0), MUTED));
 }
 
-fn about_dialog(p: &mut ChildSpawnerCommands, graphics: Option<&RenderAdapterInfo>, picture: Option<String>, frame: Option<f64>) {
+fn about_dialog(p: &mut ChildSpawnerCommands, graphics: Option<&RenderAdapterInfo>, copied: Option<bool>) {
     dialog(p, 640.0, |p| {
         p.spawn(col(2.0)).with_children(|p| {
             p.spawn((text("APEX", head(76.0), PAPER), LetterSpacing::Px(6.0)));
@@ -745,7 +778,7 @@ fn about_dialog(p: &mut ChildSpawnerCommands, graphics: Option<&RenderAdapterInf
             p.spawn(text(about::TAGLINE, body(17.0), PAPER));
         });
         p.spawn(col(5.0)).with_children(|p| {
-            for (k, v) in about::facts(graphics, picture, frame) {
+            for (k, v) in about::facts(graphics) {
                 p.spawn(row(10.0)).with_children(|p| {
                     p.spawn(Node { width: px(104), flex_shrink: 0.0, ..default() }).with_child(text(k, body(15.0), MUTED));
                     p.spawn(text(v, bold(15.0), PAPER));
@@ -757,7 +790,13 @@ fn about_dialog(p: &mut ChildSpawnerCommands, graphics: Option<&RenderAdapterInf
             p.spawn(text(about::LICENCE, body(14.0), PAPER));
             p.spawn(text(about::THANKS, body(14.0), MUTED));
         });
-        p.spawn(row(10.0)).with_children(|p| strong(p, "Close", Do::Close));
+        p.spawn(Node { margin: UiRect::top(px(6)), ..row(10.0) }).with_children(|p| {
+            let copy = match copied { None => "Copy for a Bug Report", Some(true) => "Copied", Some(false) => "Could not copy" };
+            for (label, what, width, (rest, hot, ink)) in [("Close", Do::Close, 190.0, (AMBER, Color::srgb(1.0, 0.78, 0.46), DARK)), (copy, Do::Report, 250.0, (INK_2, INK_3, if copied == Some(true) { TEAL } else { PAPER }))] {
+                // As wide as the longest label, so nothing moves when it changes.
+                p.spawn(button(what, Node { width: px(width), padding: pad(0.0, 13.0), ..default() }, rest, hot)).with_child((text(label, bold(18.0), ink), TextLayout::no_wrap()));
+            }
+        });
     });
 }
 

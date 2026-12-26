@@ -135,6 +135,12 @@ impl Settings {
         std::fs::write(folder.join("settings.json"), serde_json::to_vec_pretty(self)?)
     }
 
+    /// For a bug report: whatever changes how the game draws or plays.
+    pub fn describe(&self) -> String {
+        let size = self.resolution.map_or("automatic resolution".into(), |r| format!("{} × {}", r.x, r.y));
+        format!("{}, {size}, {}, {} difficulty", if self.full_screen { "full screen" } else { "window" }, if self.every_pixel { "every pixel" } else { "kept smooth" }, self.level.name().to_lowercase())
+    }
+
     pub fn effects_gain(&self) -> f32 {
         gain(self.effects_volume)
     }
@@ -192,6 +198,13 @@ mod tests {
         let wild = read(r#"{"effects_volume": 200, "mouse_speed": 0, "resolution": [1, 99999]}"#);
         assert_eq!((wild.effects_volume, wild.mouse_speed, wild.resolution), (LOUDEST, 1, None));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_report_names_what_is_set() {
+        assert_eq!(Settings::default().describe(), "window, automatic resolution, kept smooth, normal difficulty");
+        let s = Settings { full_screen: true, resolution: Some(UVec2::new(3840, 1600)), every_pixel: true, level: Level::Hard, ..default() };
+        assert_eq!(s.describe(), "full screen, 3840 × 1600, every pixel, hard difficulty");
     }
 
     #[test]

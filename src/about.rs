@@ -9,23 +9,27 @@ pub const LICENCE: &str = "Free for noncommercial use under the PolyForm Noncomm
 pub const ENGINE: &str = "Bevy 0.20.1, written in Rust";
 pub const THANKS: &str = "Bevy is open source, licensed under MIT or Apache 2.0.";
 
-/// Technical details, the ones worth adding to a bug report first.
-pub fn facts(graphics: Option<&RenderAdapterInfo>, picture: Option<String>, frame_ms: Option<f64>) -> Vec<(&'static str, String)> {
+/// Technical details for the dialog.
+pub fn facts(graphics: Option<&RenderAdapterInfo>) -> Vec<(&'static str, String)> {
     let system = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok().and_then(|s| product_version(&s));
-    let mut facts = vec![
-        ("System", system.map_or("macOS".into(), |v| format!("macOS {v}, {}", std::env::consts::ARCH))),
+    vec![
+        ("System", system.map_or("macOS".into(), |v| format!("macOS {v}"))),
         ("Graphics", graphics.map_or("unknown".into(), |g| format!("{}, {:?}", g.name, g.backend))),
-    ];
-    facts.extend(picture.map(|p| ("Picture", p)));
-    if let Some(ms) = frame_ms.filter(|ms| *ms > 0.0) {
-        facts.push(("Frame time", format!("{ms:.1} ms, {:.0} per second", 1000.0 / ms)));
-    }
-    facts.extend([
-        ("Engine", ENGINE.to_string()),
+        ("Engine", ENGINE.into()),
         ("Made with", "Blender for the models, synthesised sound and music".into()),
         ("Career file", "~/Library/Application Support/Apex".into()),
-    ]);
-    facts
+        ("Source", env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://").into()),
+    ]
+}
+
+/// What a bug report needs, as text to paste: the facts that differ from Mac to Mac, then what `more` adds from the game.
+pub fn report(graphics: Option<&RenderAdapterInfo>, frame_ms: Option<f64>, more: &[(&str, String)]) -> String {
+    let mut lines = vec![format!("Apex {VERSION}")];
+    let facts = facts(graphics).into_iter().filter(|(k, _)| matches!(*k, "System" | "Graphics" | "Engine"));
+    lines.extend(facts.map(|(k, v)| format!("{k}: {v}")));
+    lines.extend(frame_ms.filter(|ms| *ms > 0.0).map(|ms| format!("Frame time: {ms:.1} ms, {:.0} per second", 1000.0 / ms)));
+    lines.extend(more.iter().map(|(k, v)| format!("{k}: {v}")));
+    lines.join("\n") + "\n"
 }
 
 fn product_version(plist: &str) -> Option<String> {
@@ -42,6 +46,17 @@ mod tests {
         let lock = include_str!("../Cargo.lock");
         let bevy = lock.split_once("name = \"bevy\"\nversion = \"").unwrap().1.split_once('"').unwrap().0;
         assert!(ENGINE.starts_with(&format!("Bevy {bevy},")), "{ENGINE}, but Cargo.lock has {bevy}");
+    }
+
+    #[test]
+    fn a_report_has_what_differs_and_nothing_personal() {
+        let text = report(None, Some(16.0), &[("Picture", "1920 × 1080".into())]);
+        assert!(text.starts_with(&format!("Apex {VERSION}\nSystem: macOS")), "{text}");
+        assert!(text.ends_with("\nFrame time: 16.0 ms, 62 per second\nPicture: 1920 × 1080\n"), "{text}");
+        assert!(!report(None, None, &[]).contains("Frame time"));
+        for secret in ["/Users", "Library", &std::env::var("USER").unwrap_or("Library".into())] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
     }
 
     #[test]

@@ -29,6 +29,8 @@ Saved careers from 0.1.0 still load.
   from, with small stones around the large ones.
 - **More kinds of planets.** Jungle, sulphur, cratered and violet worlds, five colourings of gas giants with rows of storms,
   whirls in the clouds, and moons. In some skies hangs the shell of a dead star.
+- “Copy for a Bug Report” in the About dialog puts version, system, graphics chip, frame time, settings and place on the
+  clipboard.
 - Ships that blow up leave pieces behind.
 - Test views that play out boardings, escorts, bounties, robberies, salvage and meetings by themselves. They are listed at
   the top of `src/dev.rs`.
@@ -41,6 +43,7 @@ Saved careers from 0.1.0 still load.
 - A few stray hits on a lawful ship you were not aiming at only earn a warning.
 - You can berth while wanted. It counts as giving yourself up.
 - The market lists illegal goods only where someone sells them or you carry them.
+- The About dialog is shorter and names the address of the source code.
 - The project page, its film, the help page and the README show and explain all of this.
 - `AGENTS.md` is the one set of instructions for coding agents, and `CLAUDE.md` only imports it.
 
