@@ -18,8 +18,12 @@ use crate::{
 const STEPS: [f32; 9] = [0.30, 0.36, 0.42, 0.50, 0.58, 0.67, 0.77, 0.88, 1.0];
 /// Where to start: about as many pixels as a recent chip manages at 60 pictures a second.
 const COMFORT: f32 = 2_300_000.0;
-const TOO_SLOW: f32 = 18.6;
+/// Milliseconds. A picture that took longer than the first missed its turn on a display with 60 a second.
+const LATE: f32 = 18.6;
 const KEEPS_UP: f32 = 17.2;
+/// The share of late pictures nobody minds, and how far above it things may add up before the size has to go down.
+const SOME: f32 = 0.03;
+const TOO_MANY: f32 = 0.12;
 
 #[derive(Resource)]
 pub struct Picture {
@@ -46,6 +50,12 @@ impl Picture {
     }
 }
 
+/// How long pictures have to come smoothly before a size that was once too much gets another chance.
+const PATIENCE: f32 = 20.0;
+
+/// While a place is being furnished, pictures are late at any size. Seconds before the first judgement.
+const SETTLE: f32 = 5.0;
+
 /// Decides how large to draw from how long the last pictures took.
 #[derive(Debug)]
 struct Governor {
@@ -55,36 +65,87 @@ struct Governor {
     frames: Vec<f32>,
     /// Seconds in a row that went well.
     calm: f32,
+    /// Seconds to wait before the next try above the ceiling. Grows with every try that fails.
+    patience: f32,
+    /// Looking whether the ceiling still holds.
+    trying: bool,
+    /// Late pictures beyond `SOME`, added up. A few late ones for long weigh as much as many at once.
+    strain: f32,
+    /// Where it began to go down, and how many milliseconds pictures took there.
+    fall: Option<(usize, f32)>,
+    /// Seconds left in which it judges nothing.
+    hold: f32,
 }
 
 impl Governor {
     fn new(pixels: f32) -> Self {
         let step = STEPS.iter().rposition(|s| s * s * pixels <= COMFORT).unwrap_or(0);
-        Self { step, ceiling: STEPS.len() - 1, frames: vec![], calm: 0.0 }
+        Self { step, ceiling: STEPS.len() - 1, frames: vec![], calm: 0.0, patience: PATIENCE, trying: false, strain: 0.0, fall: None, hold: SETTLE }
+    }
+
+    /// Another place, another workload: what was too much may not be any more.
+    fn forget(&mut self) {
+        *self = Self { step: self.step, ceiling: STEPS.len() - 1, frames: vec![], calm: 0.0, patience: PATIENCE, trying: false, strain: 0.0, fall: None, hold: SETTLE };
     }
 
     /// Takes one frame time in milliseconds. True if the size changed.
     fn feed(&mut self, ms: f32) -> bool {
         self.frames.push(ms);
-        if self.frames.len() < 50 {
+        // A try that fails should be over before anyone minds.
+        if self.frames.len() < if self.trying { 20 } else { 50 } {
             return false;
         }
-        // The middle value: one long frame while something loads says nothing about the rest.
+        // Late ones are counted. The middle value alone would call it smooth while almost every second picture is
+        // late, and an average would panic over one long frame while something loads.
+        let count = self.frames.len() as f32;
+        let late = self.frames.iter().filter(|ms| **ms > LATE).count() as f32 / count;
         self.frames.sort_by(f32::total_cmp);
         let middle = self.frames[self.frames.len() / 2];
         let took = self.frames.iter().sum::<f32>() / 1000.0;
         self.frames.clear();
-        if middle > TOO_SLOW {
-            self.calm = 0.0;
+        if self.hold > 0.0 {
+            self.hold -= took;
+            return false;
+        }
+        self.strain = (self.strain + late - SOME).max(0.0);
+        if self.strain > TOO_MANY {
+            (self.calm, self.strain) = (0.0, 0.0);
+            let each = took * 1000.0 / count;
+            let (from, at_first) = *self.fall.get_or_insert((self.step, each));
+            // If the picture is what takes so long, fewer pixels must show. If not, the Mac is busy with something else,
+            // and a coarse picture would be late just as often.
+            let fewer = (STEPS[self.step] / STEPS[from]).powi(2);
+            if self.step < from && each > at_first * (1.0 + fewer) / 2.0 {
+                (self.step, self.ceiling, self.fall, self.trying, self.hold) = (from, self.ceiling.max(from), None, false, 20.0);
+                return true;
+            }
             self.ceiling = self.step.saturating_sub(1);
+            if self.trying {
+                self.trying = false;
+                self.patience *= 3.0;
+            }
             if self.step > 0 {
                 self.step -= 1;
                 return true;
             }
-        } else if middle < KEEPS_UP {
+        } else if middle < KEEPS_UP && late < SOME * 2.0 {
             self.calm += took;
+            if self.calm > 5.0 {
+                self.fall = None;
+            }
+            if self.calm > 5.0 && self.trying {
+                // It was not the picture that was too large, something else kept the chip busy for a while.
+                self.trying = false;
+                self.ceiling = STEPS.len() - 1;
+            }
             if self.calm > 5.0 && self.step < self.ceiling {
                 self.calm = 0.0;
+                self.step += 1;
+                return true;
+            }
+            if self.calm > self.patience && self.step + 1 < STEPS.len() {
+                self.calm = 0.0;
+                self.trying = true;
                 self.step += 1;
                 return true;
             }
@@ -162,9 +223,7 @@ fn fit(
         stale = true;
     }
     if arrivals.read().last().is_some() {
-        // Another system, another workload.
-        picture.governor.ceiling = STEPS.len() - 1;
-        picture.governor.frames.clear();
+        picture.governor.forget();
     }
     // macOS slows down windows nobody is looking at. That is no reason to draw them worse.
     let fixed = picture.fixed.or(settings.every_pixel.then_some(1.0));
@@ -299,15 +358,17 @@ mod tests {
         }
     }
 
-    /// A chip that needs this long per million pixels, behind a display with 60 pictures a second.
+    /// A chip that needs this long per million pixels, behind a display with 60 pictures a second. It works ahead by
+    /// a picture, so a little too much work makes some of them late and not all.
     fn play(g: &mut Governor, pixels: f32, ms_per_million: f32, seconds: f32) -> usize {
-        let (mut t, mut changes) = (0.0, 0);
-        while t < seconds {
+        const TURN: f64 = 1000.0 / 60.0;
+        let (mut done, mut shown, mut changes) = (0.0, 0.0, 0);
+        while shown * TURN < seconds as f64 * 1000.0 {
             let s = STEPS[g.step];
-            let work = s * s * pixels / 1e6 * ms_per_million + 1.0;
-            let ms = (work / 16.667).ceil() * 16.667;
-            changes += g.feed(ms) as usize;
-            t += ms / 1000.0;
+            done = f64::max(done, (shown - 1.0) * TURN) + (s * s * pixels / 1e6 * ms_per_million + 1.0) as f64;
+            let next = f64::max(shown + 1.0, (done / TURN).ceil());
+            changes += g.feed(((next - shown) * TURN) as f32) as usize;
+            shown = next;
         }
         changes
     }
@@ -315,13 +376,29 @@ mod tests {
     #[test]
     fn a_slow_chip_ends_up_smooth_and_stays_put() {
         let pixels = 3840.0 * 2160.0;
-        for ms_per_million in [2.0, 4.5, 6.0, 9.0] {
+        for ms_per_million in [2.0, 4.5, 6.0, 9.0, 14.0, 20.0] {
             let mut g = Governor::new(pixels);
             play(&mut g, pixels, ms_per_million, 90.0);
-            let s = STEPS[g.step];
-            assert!(s * s * pixels / 1e6 * ms_per_million + 1.0 <= 16.7 || g.step == 0, "{ms_per_million}: {g:?}");
-            assert_eq!(play(&mut g, pixels, ms_per_million, 120.0), 0, "{ms_per_million}: still hunting");
+            // It may be looking one size up at this very moment.
+            let s = STEPS[g.step - g.trying as usize];
+            // Off by a hair is one late picture in twenty.
+            assert!(s * s * pixels / 1e6 * ms_per_million + 1.0 <= 17.5 || g.step == 0, "{ms_per_million}: {g:?}");
+            // Now and then it looks whether more is possible by now, less and less often.
+            assert!(play(&mut g, pixels, ms_per_million, 120.0) <= 2, "{ms_per_million}: still hunting");
+            assert!(play(&mut g, pixels, ms_per_million, 1800.0) <= 8, "{ms_per_million}: still hunting after minutes");
         }
+    }
+
+    #[test]
+    fn a_busy_neighbour_does_not_shrink_the_picture_for_good() {
+        let mut g = Governor::new(3840.0 * 2160.0);
+        play(&mut g, 3840.0 * 2160.0, 1.0, 60.0);
+        assert_eq!(STEPS[g.step], 1.0);
+        // For twenty seconds another program takes what it can get.
+        play(&mut g, 3840.0 * 2160.0, 10.0, 20.0);
+        assert!(STEPS[g.step] < 0.6, "{g:?}");
+        play(&mut g, 3840.0 * 2160.0, 1.0, 75.0);
+        assert_eq!(STEPS[g.step], 1.0, "{g:?}");
     }
 
     #[test]
@@ -330,6 +407,29 @@ mod tests {
         play(&mut g, 3840.0 * 2160.0, 1.0, 60.0);
         assert_eq!(STEPS[g.step], 1.0);
         assert_eq!(STEPS[Governor::new(1280.0 * 720.0).step], 1.0);
+    }
+
+    #[test]
+    fn a_busy_mac_is_no_reason_for_a_coarse_picture() {
+        // Something else takes the processor for a minute. No size would help.
+        let mut g = Governor::new(3840.0 * 2160.0);
+        let (first, mut there) = (g.step, 0);
+        for i in 0..2400 {
+            g.feed([16.7, 33.3, 16.7, 50.0][i % 4]);
+            assert!(g.step + 2 >= first, "{g:?}");
+            there += (g.step == first) as usize;
+        }
+        assert!(there > 1800, "{there}");
+    }
+
+    #[test]
+    fn it_notices_when_only_some_pictures_are_late() {
+        // Measured at 3379 by 1901: 43 pictures a second, and still a middle value of 17 milliseconds.
+        let mut g = Governor::new(1e6);
+        assert!((0..500).any(|i| g.feed(if i % 5 < 2 { 33.3 } else { 16.7 })));
+        // One in twelve is a stutter as well, if it does not stop.
+        let mut g = Governor::new(1e6);
+        assert!((0..700).any(|i| g.feed(if i % 12 == 0 { 33.3 } else { 16.7 })));
     }
 
     #[test]

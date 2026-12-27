@@ -48,12 +48,16 @@ Saved careers from 0.1.0 still load.
 - You can berth while wanted. It counts as giving yourself up.
 - The market lists illegal goods only where someone sells them or you carry them.
 - The About dialog is shorter and names the address of the source code.
+- The picture needs about a tenth less of the graphics chip, so it is sharper on large displays.
 - The project page, its film, the help page and the README show and explain all of this.
 - `AGENTS.md` is the one set of instructions for coding agents, and `CLAUDE.md` only imports it.
 
 ### Fixed
 
 - Below 20 pictures a second, ships moved slower than everything else around them.
+- In full screen on a 4K display the game could stay at about 43 pictures a second. “Keep it smooth” now counts every late
+  picture and holds 60.
+- When another program slowed the Mac down for a moment, the picture stayed coarse until the next jump.
 - Rocks no longer drift where ships come out of a jump or in the way to the station.
 - A test view that opened a window (`APEX_VIEW` without `APEX_SHOTS`) started a new career and saved it over yours.
 

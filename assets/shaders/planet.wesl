@@ -311,9 +311,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let spin = mat3x3<f32>(cos(a), 0.0, -sin(a), 0.0, 1.0, 0.0, sin(a), 0.0, cos(a));
     let p = spin * up;
 
+    let facing = dot(up, sun);
     let g = ground(p, kind);
     var n = up;
-    if kind != 4 {
+    // Nobody sees relief where the star does not reach, and it takes two more looks at the height field.
+    if kind != 4 && facing > -0.10 {
         // Relief from the slope of the height field, sampled finer the closer you are.
         let e = clamp(distance(view.world_position.xyz, in.world_position.xyz) / globe.body.w * 0.0016, 0.0009, 0.006);
         let tx = normalize(cross(p, vec3(0.13, 0.98, 0.15)));
@@ -322,7 +324,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         n = normalize(transpose(spin) * normalize(p - (tx * slope.x + ty * slope.y) / e * 0.075));
     }
 
-    let facing = dot(up, sun);
     let day = smoothstep(-0.10, 0.12, facing);
     var shade = max(dot(n, sun), 0.0) * smoothstep(-0.02, 0.08, facing);
 
@@ -342,8 +343,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if kind == 0 || kind == 5 || kind == 8 {
         cover = clouds(p);
         // Clouds cast a soft shadow, offset towards the star.
-        let shadowed = clouds(normalize(p + spin * sun * 0.011));
-        shade *= 1.0 - 0.55 * shadowed * (1.0 - cover);
+        if shade > 0.0 && cover < 1.0 {
+            shade *= 1.0 - 0.55 * clouds(normalize(p + spin * sun * 0.011)) * (1.0 - cover);
+        }
         albedo = mix(albedo, select(vec3(0.80), vec3(0.76, 0.66, 0.82), kind == 8), cover);
         gloss *= 1.0 - cover;
         shade = mix(shade, max(facing, 0.0), cover * 0.7);

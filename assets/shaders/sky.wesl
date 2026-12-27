@@ -13,9 +13,14 @@ import super::common::hash3;
 fn layer(dir: vec3<f32>, cells: f32, chance: f32, sharp: f32, salt: f32) -> vec3<f32> {
     let p = dir * cells;
     let base = floor(p);
+    // Half a cell's diagonal, and as far as the light of the largest star can be seen.
+    let reach = 0.87 + cells * sqrt(22.0 / sharp);
     var sum = vec3(0.0);
     for (var x = -1; x <= 1; x++) { for (var y = -1; y <= 1; y++) { for (var z = -1; z <= 1; z++) {
         let cell = base + vec3(f32(x), f32(y), f32(z));
+        // Most cells lie beside the line of sight, and this is quicker to find out than whether they hold a star.
+        let beside = cross(cell + 0.5, dir);
+        if dot(beside, beside) > reach * reach { continue; }
         let pick = hash3(cell + salt);
         if pick > chance { continue; }
         let at = cell + vec3(hash3(cell + salt + 11.0), hash3(cell + salt + 23.0), hash3(cell + salt + 37.0));

@@ -52,7 +52,7 @@ fn main() {
         // See `pad`.
         .disable::<bevy::gilrs::GilrsPlugin>(),
     )
-    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, pad::PadPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
+    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, scene::NebulaLight, pad::PadPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
     .add_observer(scene::plate_hulls)
     .insert_resource(settings)
     .insert_resource(ClearColor(Color::BLACK))
@@ -63,7 +63,7 @@ fn main() {
     .insert_resource(dev)
     .add_message::<scene::Arrive>()
     .add_systems(Startup, (scene::load_models, scene::spawn_camera, move |mut a: MessageWriter<scene::Arrive>| { a.write(scene::Arrive(first)); }))
-    .add_systems(Update, (scene::arrive, scene::light_from_nebula, scene::turn_rocks, dev::pose, dev::shots).chain())
+    .add_systems(Update, (scene::arrive, scene::turn_rocks, dev::pose, dev::shots).chain())
     .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems))
     .add_systems(Update, dev::walk.run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
     // Test runs never touch a real career, not even those that open a window.
@@ -74,6 +74,12 @@ fn main() {
     }
     if testing {
         app.add_systems(PreStartup, dev::off_screen);
+    }
+    if let Ok(how) = std::env::var("APEX_METER") {
+        app.add_systems(Update, dev::meter);
+        if how == "free" {
+            app.add_systems(PreStartup, |mut w: Query<&mut Window>| w.iter_mut().for_each(|mut w| w.present_mode = bevy::window::PresentMode::AutoNoVsync));
+        }
     }
     app.add_systems(Last, leave);
     app.run();

@@ -1,5 +1,10 @@
 //! The camera, the models, and the furniture of a star system: station, approach lane and rocks.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering::Relaxed},
+};
+
 use bevy::{
     anti_alias::taa::TemporalAntiAliasing,
     core_pipeline::tonemapping::Tonemapping,
@@ -10,10 +15,16 @@ use bevy::{
         effect_stack::{ChromaticAberration, Vignette},
         motion_blur::MotionBlur,
     },
-    pbr::{ExtendedMaterial, MaterialExtension},
+    pbr::{
+        ExtendedMaterial, MaterialExtension,
+        generate::{GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap},
+    },
     platform::collections::HashMap,
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::{
+        Render, RenderApp, RenderSystems,
+        render_resource::{AsBindGroup, PipelineCache},
+    },
     shader::ShaderRef,
     world_serialization::WorldInstanceReady,
 };
@@ -203,11 +214,44 @@ pub fn spawn_camera(mut commands: Commands) {
     ));
 }
 
+/// How often the light of the current nebula has been worked out. The renderer counts, the game reads.
+#[derive(Resource, Clone, Default)]
+struct Lit(Arc<AtomicU32>);
+
 /// Lights the hulls with the nebula of the system they are in.
-pub fn light_from_nebula(place: Option<Res<Place>>, camera: Query<Entity, With<MainCamera>>, mut commands: Commands) {
-    let Some(place) = place.filter(|p| p.is_changed()) else { return };
-    for camera in &camera {
-        commands.entity(camera).insert(GeneratedEnvironmentMapLight { environment_map: place.nebula.clone(), intensity: 2200.0, ..default() });
+pub struct NebulaLight;
+impl Plugin for NebulaLight {
+    fn build(&self, app: &mut App) {
+        let lit = Lit::default();
+        app.insert_resource(lit.clone()).add_systems(Update, light_from_nebula.after(arrive));
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.insert_resource(lit).add_systems(Render, count_light.in_set(RenderSystems::Cleanup));
+        }
+    }
+}
+
+/// Bevy works the light out again for every picture, which takes more of the graphics chip than any other single
+/// thing on screen. A nebula never changes, so a few times are enough, and then the finished light stays.
+fn light_from_nebula(place: Option<Res<Place>>, lit: Res<Lit>, camera: Query<(Entity, Has<GeneratedEnvironmentMapLight>), With<MainCamera>>, mut commands: Commands) {
+    let Some(place) = place else { return };
+    for (camera, busy) in &camera {
+        if place.is_changed() {
+            lit.0.store(0, Relaxed);
+            commands.entity(camera).insert(GeneratedEnvironmentMapLight { environment_map: place.nebula.clone(), intensity: 2200.0, ..default() });
+        } else if busy && lit.0.load(Relaxed) >= ENOUGH {
+            commands.entity(camera).remove::<GeneratedEnvironmentMapLight>();
+        }
+    }
+}
+
+/// The renderer runs a picture or two behind, so the first ones may still show the nebula of the last system.
+const ENOUGH: u32 = 12;
+
+/// Counts only once all the steps have been compiled. Until then Bevy skips them without a word.
+fn count_light(lit: Res<Lit>, cache: Res<PipelineCache>, steps: Option<Res<GeneratorPipelines>>, ready: Query<(), (With<GeneratorBindGroups>, With<RenderEnvironmentMap>)>) {
+    let Some(s) = steps else { return };
+    if !ready.is_empty() && [s.copy, s.downsample_first, s.downsample_second, s.radiance, s.irradiance].iter().all(|p| cache.get_compute_pipeline(*p).is_some()) {
+        lit.0.fetch_add(1, Relaxed);
     }
 }
 

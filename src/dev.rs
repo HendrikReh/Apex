@@ -15,6 +15,7 @@
 //!   APEX_SETTINGS={..}     settings as in settings.json
 //!   APEX_PAD=1             as if a controller were connected
 //!   APEX_SCALE=0.6         draw the 3D picture at this share of that size, or "auto" as in a real game
+//!   APEX_METER=1           log every two seconds how long pictures took; "free" does not wait for the display
 //!
 //! Pictures are drawn to an image in memory, so no window appears.
 
@@ -139,6 +140,20 @@ pub fn shots(time: Res<Time<Real>>, mut dev: ResMut<Dev>, mut commands: Commands
             dev.leave = Some(now + 1.5);
         }
     }
+}
+
+/// Says how long pictures take, in a window as well as off screen.
+pub fn meter(time: Res<Time<Real>>, windows: Query<&Window>, picture: Option<Res<crate::picture::Picture>>, screen: Res<State<Screen>>, mut frames: Local<Vec<f32>>) {
+    frames.push(time.delta_secs() * 1000.0);
+    let took = frames.iter().sum::<f32>();
+    if took < 2000.0 {
+        return;
+    }
+    frames.sort_by(f32::total_cmp);
+    let at = |share: f32| frames[((frames.len() - 1) as f32 * share) as usize];
+    let look = if windows.iter().any(|w| w.focused) { "in front" } else { "behind" };
+    info!("meter {:.0} s: {:.1} ms middle, {:.1} ms slow, {:.0} per second, {}, {look}, {:?}", time.elapsed_secs(), at(0.5), at(0.95), frames.len() as f32 * 1000.0 / took, picture.map_or(String::new(), |p| p.describe()), screen.get());
+    frames.clear();
 }
 
 /// Puts the camera, and a ship if asked for, where the view wants them.
