@@ -11,6 +11,8 @@ mod folk;
 mod galaxy;
 mod mac;
 mod market;
+mod menu;
+mod pad;
 mod picture;
 mod play;
 mod scene;
@@ -46,9 +48,11 @@ fn main() {
             // The game asks first, see `ui::closing`.
             close_when_requested: false,
             ..default()
-        }),
+        })
+        // See `pad`.
+        .disable::<bevy::gilrs::GilrsPlugin>(),
     )
-    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
+    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, pad::PadPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
     .add_observer(scene::plate_hulls)
     .insert_resource(settings)
     .insert_resource(ClearColor(Color::BLACK))

@@ -39,6 +39,8 @@ cat > "$app/Contents/Info.plist" <<P
   <key>LSApplicationCategoryType</key><string>public.app-category.simulation-games</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>NSHighResolutionCapable</key><true/>
+  <key>GCSupportsControllerUserInteraction</key><true/>
+  <key>GCSupportedGameControllers</key><array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict></plist>
 P

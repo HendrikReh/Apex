@@ -60,11 +60,31 @@ career you start there is yours to keep.
 | C | Throw contraband out of the airlock |
 | V | Cockpit view |
 | Esc | Pause |
+| Arrow keys, Return | Move through the menus, press |
+| Tab | Next page in a menu; on the chart the whole Drift |
 | Cmd and comma | Settings |
 
-Settings has the resolution, with the sizes of Apple displays from 14 to 32 inches and of 34 and 38 inch ultrawides, full
-screen, separate volumes for effects and music, mouse speed and direction, and three levels of difficulty. When the Mac
-cannot keep up, the game draws the 3D picture with fewer pixels, while text stays sharp. You can turn that off.
+A PS5 controller can fly the ship. The chart, the station and the menus stay on the keyboard, so keep it within reach.
+
+| Controller | Does |
+| --- | --- |
+| Left stick | Turn |
+| Right stick | Throttle up and down, roll sideways |
+| R2, L2 | Fire, boost |
+| R1, L1 | Target, drift |
+| D-pad | Slide sideways, up and down |
+| Cross, Circle | Jump, stop |
+| Triangle, Square | Berthing pilot, cockpit view |
+| Options | Pause |
+
+Connect it by cable or Bluetooth, before or during the game. It shakes when the ship is hit, the triggers push back, and the
+light bar turns from teal to amber to red as shield and hull go. Hints and lessons name its buttons while you fly with it.
+Other controllers that macOS knows should fly as well, but the hints use the names on a PS5 controller.
+
+Settings has the resolution, with the sizes of Apple displays from 14 to 32 inches and of 34 and 38 inch ultrawides,
+full screen, separate volumes for effects and music, speed and direction of mouse and stick, vibration, and three levels
+of difficulty. When the Mac cannot keep up, the game draws the 3D picture with fewer pixels, while text stays sharp. You
+can turn that off.
 
 The game saves each time you berth or trade, in `~/Library/Application Support/Apex`.
 
@@ -83,6 +103,7 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
 | `src/ui.rs`, `src/about.rs` | Every screen and dialog |
+| `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus on the keyboard |
 | `src/sound.rs` | Effects placed in space, and music that follows the danger |
 | `src/dev.rs` | Test pictures, films and automatic flights |
 | `assets/shaders/` | Planets, sky, star, hulls, rocks and explosions |
@@ -116,9 +137,10 @@ The game can also look at itself without opening a window. This saves a picture 
 APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
 ```
 
-`APEX_VIEW=ui-learn` goes through all ten lessons, `ui-tour` buys, launches, jumps, docks and sells, and `ui-board`,
-`ui-escort`, `ui-bounty`, `ui-rob` and `ui-wreck` play out a boarding, an escort, a bounty, a robbery and a salvage. All options are
-listed at the top of `src/dev.rs`. These runs never touch your saved career.
+`APEX_VIEW=ui-learn` goes through all ten lessons, `ui-pad` does the same with a made-up controller, `ui-tour` buys,
+launches, jumps, docks and sells, and `ui-board`, `ui-escort`, `ui-bounty`, `ui-rob` and `ui-wreck` play out a boarding,
+an escort, a bounty, a robbery and a salvage. All options are listed at the top of `src/dev.rs`. These runs never touch
+your saved career.
 
 ## Licence
 

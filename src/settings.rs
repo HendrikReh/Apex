@@ -79,13 +79,16 @@ pub struct Settings {
     pub effects_volume: u8,
     pub music_volume: u8,
     pub mouse_speed: u8,
+    pub stick_speed: u8,
+    /// Vibration and stiff triggers.
+    pub rumble: bool,
     pub flipped: bool,
     pub level: Level,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { full_screen: false, resolution: None, every_pixel: false, frame_rate: false, shake: true, effects_volume: 8, music_volume: 8, mouse_speed: 5, flipped: false, level: Level::Normal }
+        Self { full_screen: false, resolution: None, every_pixel: false, frame_rate: false, shake: true, effects_volume: 8, music_volume: 8, mouse_speed: 5, stick_speed: 5, rumble: true, flipped: false, level: Level::Normal }
     }
 }
 
@@ -100,11 +103,31 @@ pub enum Set {
     Effects(u8),
     Music(u8),
     MouseSpeed(u8),
+    StickSpeed(u8),
+    Rumble(bool),
     Flipped(bool),
     Level(Level),
 }
 
+impl Set {
+    /// Both change the same thing.
+    pub fn kin(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+    /// One of a row from little to much.
+    pub fn steps(self) -> bool {
+        matches!(self, Self::Effects(_) | Self::Music(_) | Self::MouseSpeed(_) | Self::StickSpeed(_))
+    }
+}
+
 impl Settings {
+    /// This is how it is already.
+    pub fn has(&self, change: Set) -> bool {
+        let mut after = self.clone();
+        after.apply(change);
+        after == *self
+    }
+
     pub fn apply(&mut self, change: Set) {
         match change {
             Set::FullScreen(v) => self.full_screen = v,
@@ -115,6 +138,8 @@ impl Settings {
             Set::Effects(v) => self.effects_volume = v,
             Set::Music(v) => self.music_volume = v,
             Set::MouseSpeed(v) => self.mouse_speed = v,
+            Set::StickSpeed(v) => self.stick_speed = v,
+            Set::Rumble(v) => self.rumble = v,
             Set::Flipped(v) => self.flipped = v,
             Set::Level(v) => self.level = v,
         }
@@ -127,6 +152,7 @@ impl Settings {
         s.effects_volume = s.effects_volume.min(LOUDEST);
         s.music_volume = s.music_volume.min(LOUDEST);
         s.mouse_speed = s.mouse_speed.clamp(1, SWIFTEST);
+        s.stick_speed = s.stick_speed.clamp(1, SWIFTEST);
         s.resolution = s.resolution.filter(|r| r.x >= 640 && r.y >= 360 && r.x <= 8192 && r.y <= 8192);
         s
     }
@@ -175,10 +201,11 @@ mod tests {
     fn every_setting_survives_a_restart() {
         let dir = folder("settings");
         let mut s = Settings::default();
-        for change in [Set::FullScreen(true), Set::Resolution(Some(UVec2::new(3840, 1600))), Set::EveryPixel(true), Set::FrameRate(true), Set::Shake(false), Set::Effects(3), Set::Music(0), Set::MouseSpeed(9), Set::Flipped(true), Set::Level(Level::Hard)] {
+        for change in [Set::FullScreen(true), Set::Resolution(Some(UVec2::new(3840, 1600))), Set::EveryPixel(true), Set::FrameRate(true), Set::Shake(false), Set::Effects(3), Set::Music(0), Set::MouseSpeed(9), Set::StickSpeed(2), Set::Rumble(false), Set::Flipped(true), Set::Level(Level::Hard)] {
             let before = s.clone();
             s.apply(change);
             assert_ne!(before, s, "{change:?} changes nothing");
+            assert!(s.has(change) && !before.has(change) && change.kin(change));
         }
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);

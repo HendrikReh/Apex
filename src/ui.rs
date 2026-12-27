@@ -16,6 +16,8 @@ use crate::{
     career::{Career, Fitting},
     flight::{self, Berth, Motion},
     market::{CAPTIVES, Counter, GOODS, LAWLESS},
+    menu,
+    pad::Pad,
     play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Target, Traffic},
     duty::{Check, Quarry},
     folk::{Side, VISITORS, enemies},
@@ -109,7 +111,7 @@ pub enum Do {
 pub struct Front {
     pub sheet: Sheet,
     pub desk: Desk,
-    tab: Tab,
+    pub tab: Tab,
     pub picked: Option<usize>,
     /// The chart shows the whole Drift instead of the neighbourhood.
     wide: bool,
@@ -125,10 +127,21 @@ pub struct Front {
     copied: Option<bool>,
 }
 
+impl Front {
+    /// This page of the station or the settings is the one on show.
+    pub fn open(&self, page: Do) -> bool {
+        page == Do::Tab(self.tab) || page == Do::Desk(self.desk)
+    }
+}
+
 #[derive(Component)]
 struct Root;
+/// What a button does.
 #[derive(Component)]
-struct Act(Do);
+pub struct Act(pub Do);
+/// A dialog. Nothing behind it can be pressed.
+#[derive(Component)]
+pub struct Modal;
 #[derive(Component)]
 struct Skin(Color, Color);
 
@@ -178,12 +191,13 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Front>()
             .init_resource::<Log>()
+            .init_resource::<menu::Ring>()
             .add_message::<Do>()
             .add_observer(on_activate)
             .add_systems(Startup, |mut front: ResMut<Front>| front.has_save = !front.off_disk && Career::load(&Career::folder()).is_some())
             .add_systems(OnEnter(Screen::Docked), dock)
             .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
-            .add_systems(Update, (shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, live_text, bars, marks, log, skins).chain());
+            .add_systems(Update, (menu::steer, shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, menu::paint, live_text, bars, marks, log, skins).chain());
     }
 }
 
@@ -433,12 +447,14 @@ fn copy_report(
     screen: Res<State<Screen>>,
     life: Res<Life>,
     drift: Res<Drift>,
+    pad: Res<Pad>,
 ) {
     if !todo.read().any(|d| *d == Do::Report) {
         return;
     }
     let mut more: Vec<_> = picture.map(|p| ("Picture", p.describe())).into_iter().collect();
     more.push(("Settings", settings.describe()));
+    more.extend(pad.here.then(|| ("Controller", "connected".to_string())));
     // With the galaxy and the system, the place can be visited again.
     let place = match screen.get() { Screen::Title => None, Screen::Flight => Some("in flight"), Screen::Docked => Some("at the station"), Screen::Over => Some("career over") };
     more.extend(place.map(|at| ("Place", format!("galaxy {}, system {} ({}), day {:.0}, {at}", life.0.seed, life.0.system, drift.0.systems[life.0.system].name, life.0.day + 1.0))));
@@ -549,6 +565,7 @@ fn faint(p: &mut ChildSpawnerCommands, label: &str) {
 }
 fn dialog(p: &mut ChildSpawnerCommands, width: f32, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
     p.spawn((
+        Modal,
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.01, 0.62)),
         GlobalZIndex(10),
@@ -584,9 +601,10 @@ fn redraw(
     course: Res<Course>,
     graphics: Option<Res<RenderAdapterInfo>>,
     dev: Res<crate::dev::Dev>,
-    mut last: Local<Option<(Screen, Sheet, u32, Option<usize>)>>,
+    pad: Res<Pad>,
+    mut last: Local<Option<(Screen, Sheet, u32, Option<usize>, bool)>>,
 ) {
-    let now = (*screen.get(), front.sheet, front.stamp, tutor.step);
+    let now = (*screen.get(), front.sheet, front.stamp, tutor.step, pad.here);
     if *last == Some(now) {
         return;
     }
@@ -609,10 +627,10 @@ fn redraw(
         }
         match front.sheet {
             Sheet::None => {}
-            Sheet::Pause => pause(p),
+            Sheet::Pause => pause(p, pad.here),
             Sheet::Chart => chart(p, &front, &life.0, &drift, &course),
             Sheet::About => about_dialog(p, graphics.as_deref(), front.copied),
-            Sheet::Settings => settings_dialog(p, front.tab, &settings),
+            Sheet::Settings => settings_dialog(p, front.tab, &settings, pad.here),
             Sheet::Quit => quit_dialog(p, *screen.get(), &front, &life.0),
             Sheet::Overwrite => dialog(p, 560.0, |p| {
                 p.spawn(text("Start over?", head(40.0), PAPER));
@@ -660,7 +678,7 @@ fn steps(p: &mut ChildSpawnerCommands, label: &str, (low, high): (u8, u8), now: 
         }
     });
 }
-fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings) {
+fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings, controller: bool) {
     let on_off = |p: &mut ChildSpawnerCommands, label: &str, now: bool, set: fn(bool) -> Set| {
         setting(p, label, |p| {
             for (word, v) in [("On", true), ("Off", false)] {
@@ -718,11 +736,15 @@ fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings) {
             }
             Tab::Controls => {
                 steps(p, "Mouse speed", (1, SWIFTEST), s.mouse_speed, Set::MouseSpeed);
-                setting(p, "Mouse or arrow up", |p| {
+                if controller {
+                    steps(p, "Stick speed", (1, SWIFTEST), s.stick_speed, Set::StickSpeed);
+                    on_off(p, "Vibration, triggers", s.rumble, Set::Rumble);
+                }
+                setting(p, if controller { "Stick or mouse up" } else { "Mouse or arrow up" }, |p| {
                     choice(p, "Nose up", !s.flipped, Do::Set(Set::Flipped(false)));
                     choice(p, "Nose down", s.flipped, Do::Set(Set::Flipped(true)));
                 });
-                key_list(p);
+                key_list(p, controller);
             }
             Tab::Difficulty => {
                 for level in Level::ALL {
@@ -820,10 +842,10 @@ fn quit_dialog(p: &mut ChildSpawnerCommands, screen: Screen, front: &Front, life
     });
 }
 
-fn pause(p: &mut ChildSpawnerCommands) {
-    dialog(p, 720.0, |p| {
+fn pause(p: &mut ChildSpawnerCommands, controller: bool) {
+    dialog(p, if controller { 900.0 } else { 720.0 }, |p| {
         p.spawn(text("Paused", head(44.0), PAPER));
-        key_list(p);
+        key_list(p, controller);
         p.spawn(row(10.0)).with_children(|p| {
             strong(p, "Resume", Do::Close);
             plain(p, "Settings", Do::Open(Sheet::Settings));
@@ -834,22 +856,35 @@ fn pause(p: &mut ChildSpawnerCommands) {
     });
 }
 
-fn key_list(p: &mut ChildSpawnerCommands) {
-        p.spawn(Node { column_gap: px(36), ..row(0.0) }).insert(Node { align_items: AlignItems::FlexStart, column_gap: px(40), ..default() }).with_children(|p| {
-            for list in [
-                [("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband")],
-                [("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob")],
-            ] {
-                p.spawn(col(6.0)).with_children(|p| {
-                    for (k, v) in list {
-                        p.spawn(row(12.0)).with_children(|p| {
-                            p.spawn(Node { width: px(152), ..default() }).with_child(text(k, bold(15.0), AMBER));
-                            p.spawn(text(v, body(15.0), PAPER));
-                        });
-                    }
-                });
-            }
-        });
+fn key_list(p: &mut ChildSpawnerCommands, controller: bool) {
+    let lists: &[(&str, f32, &[(&str, &str)])] = if controller {
+        &[
+            ("Controller", 92.0, &[("Left stick", "Turn"), ("Right stick", "Throttle, roll"), ("D-pad", "Slide"), ("R2", "Fire"), ("L2", "Boost"), ("L1", "Drift"), ("R1", "Target")]),
+            ("", 76.0, &[("Cross", "Jump"), ("Circle", "Stop"), ("Triangle", "Berthing pilot"), ("Square", "Cockpit view"), ("Options", "Pause")]),
+            ("Keyboard", 116.0, &[("M", "Chart"), ("G", "Deal, bribe, rob"), ("C", "Dump contraband"), ("Arrows, Return", "Menus"), ("Tab", "Next page"), ("Esc", "Back")]),
+        ]
+    } else {
+        &[
+            ("", 152.0, &[("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband"), ("Arrows, Return", "Menus")]),
+            ("", 152.0, &[("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob"), ("Tab, Esc", "Next page, back")]),
+        ]
+    };
+    p.spawn(Node { align_items: AlignItems::FlexStart, ..row(if controller { 34.0 } else { 40.0 }) }).with_children(|p| {
+        for (title, wide, list) in lists {
+            p.spawn(col(6.0)).with_children(|p| {
+                if controller {
+                    // The second column goes on with the first.
+                    p.spawn(text(if title.is_empty() { " " } else { *title }, body(14.0), MUTED));
+                }
+                for (k, v) in *list {
+                    p.spawn(row(12.0)).with_children(|p| {
+                        p.spawn(Node { width: px(*wide), flex_shrink: 0.0, ..default() }).with_child((text(*k, bold(15.0), AMBER), TextLayout::no_wrap()));
+                        p.spawn((text(*v, body(15.0), PAPER), TextLayout::no_wrap()));
+                    });
+                }
+            });
+        }
+    });
 }
 
 fn ending(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Drift) {
@@ -1291,7 +1326,7 @@ fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
             p.spawn((text("", body(16.0), PAPER), Live::LessonText));
             p.spawn((text("", bold(16.0), TEAL), Live::LessonKeys));
             p.spawn((Node { width: percent(100), height: px(3), ..default() }, BackgroundColor(INK_3))).with_child((Bar::Lesson, Node { width: percent(0), height: percent(100), ..default() }, BackgroundColor(TEAL)));
-            p.spawn(text("K ends the lessons", body(13.0), MUTED));
+            p.spawn(text("K on the keyboard ends the lessons", body(13.0), MUTED));
         });
     }
     // Crosshair: four ticks around an open middle.
@@ -1338,6 +1373,7 @@ fn live_text(
     tutor: Res<Tutor>,
     target: Res<Target>,
     hands: Res<Hands>,
+    pad: Res<Pad>,
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(&Transform, &Side, Option<&Quarry>)>,
     picture: Option<Res<crate::picture::Picture>>,
@@ -1360,10 +1396,10 @@ fn live_text(
                 _ => String::new(),
             },
             Live::Berth => match (traffic.berth.0, hands.hired) {
-                _ if let Check::Hailed { left, .. } = traffic.check => format!("Stop and hold still. X cuts the engines. {:.0}", left.ceil()),
+                _ if let Check::Hailed { left, .. } = traffic.check => format!("Stop and hold still. {} cuts the engines. {:.0}", if pad.flying { "Circle" } else { "X" }, left.ceil()),
                 _ if let Check::Aboard { left, .. } = traffic.check => format!("Wardens aboard. Hold still. {:.0}", left.ceil()),
                 _ if traffic.wanted => "Wanted. To berth here is to give yourself up.".into(),
-                (_, true) => "Berthing pilot flying. B to take over.".into(),
+                (_, true) => format!("Berthing pilot flying. {} to take over.", if pad.flying { "Triangle" } else { "B" }),
                 // No advice on arriving to someone on the way out.
                 _ if me.is_some_and(|(_, m)| m.velocity.z < 0.0) => String::new(),
                 (Berth::TooFast, _) => "Too fast. Below 45.".into(),
@@ -1381,7 +1417,7 @@ fn live_text(
             },
             Live::LessonTitle => tutor.lesson().map_or(String::new(), |(i, l)| format!("{} of {}  {}", i + 1, LESSONS.len(), l.title)),
             Live::LessonText => tutor.lesson().map_or(String::new(), |(_, l)| l.text.into()),
-            Live::LessonKeys => tutor.lesson().map_or(String::new(), |(_, l)| l.keys.into()),
+            Live::LessonKeys => tutor.lesson().map_or(String::new(), |(_, l)| if pad.flying { l.pad } else { l.keys }.into()),
             Live::Rate => format!("{rate:.0} pictures a second"),
             Live::Picture => picture.as_ref().map_or(String::new(), |p| format!("Now drawing {}, {rate:.0} pictures a second.", p.describe())),
         };

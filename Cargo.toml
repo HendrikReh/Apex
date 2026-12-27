@@ -16,6 +16,10 @@ serde_json = "1"
 accesskit = "0.24"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-core-haptics = { version = "0.3", default-features = false, features = ["std", "CHHapticEngine", "CHHapticEvent", "CHHapticParameter", "CHHapticPattern", "CHHapticPatternPlayer"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSError", "NSObject", "NSProcessInfo", "NSString"] }
+# Bevy's own way to controllers cannot shake or light them on a Mac.
+objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCColor", "GCController", "GCControllerAxisInput", "GCControllerButtonInput", "GCControllerDirectionPad", "GCControllerElement", "GCDevice", "GCDeviceHaptics", "GCDeviceLight", "GCDualSenseAdaptiveTrigger", "GCDualSenseGamepad", "GCExtendedGamepad", "GCPhysicalInputProfile"] }
 
 # Optimise dependencies even in dev builds; Bevy is unusably slow otherwise.
 [profile.dev]

@@ -29,6 +29,10 @@ Saved careers from 0.1.0 still load.
   from, with small stones around the large ones.
 - **More kinds of planets.** Jungle, sulphur, cratered and violet worlds, five colourings of gas giants with rows of storms,
   whirls in the clouds, and moons. In some skies hangs the shell of a dead star.
+- **PS5 controller.** It flies the ship, with vibration, triggers that push back and a light bar that shows how the ship is.
+  Hints and lessons name its buttons, and aiming is calmer near the mark. If it loses contact in flight, the game pauses.
+- **Menus on the keyboard.** The arrow keys move from button to button and from system to system on the chart, Return
+  presses, Tab turns the page.
 - “Copy for a Bug Report” in the About dialog puts version, system, graphics chip, frame time, settings and place on the
   clipboard.
 - Ships that blow up leave pieces behind.

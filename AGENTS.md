@@ -66,7 +66,8 @@ Rebuild models or sounds, all of them or only the ones named:
    APEX_VIEW=ui-tour APEX_SHOTS=88 ./target/release/apex
    ```
 
-   The first must log `lesson None … passed true`, the second `Berthed` and then `Traded`. `ui-wreck` with
+   The first must log `lesson None … passed true`, the second `Berthed` and then `Traded`. `ui-pad` with `APEX_SHOTS=110`
+   goes through the same lessons with a made-up controller and works the menus with the keyboard, and must pass as well. `ui-wreck` with
    `APEX_SHOTS=60` must scoop at least one crate.
 4. All views and variables are listed at the top of `src/dev.rs`. A new situation in the game deserves a view of its own.
 
@@ -77,6 +78,9 @@ Rebuild models or sounds, all of them or only the ones named:
   shows them. Put a new rule where a test can reach it without starting the game.
 - **One picture inside another.** The 3D scene is drawn to an image of its own size, and a second camera shows it under the
   interface (`src/picture.rs`). A governor shrinks that image to hold 60 frames per second.
+- **Controller and keyboard.** The PS5 controller only flies. Its buttons press the keys that do the same (`KEYS` in
+  `src/pad.rs`), so a rule only has to know the key. Everything else must work with arrow keys and Return, which move by the
+  place of the buttons on the screen (`src/menu.rs`). A hint that names a flying key needs the controller's button too.
 - **Directions.** The nose of a ship is +Y in Blender and −Z in Bevy. Blender's Z is Bevy's Y.
 - **Material names matter.** `scene::plate_hulls` puts worn plating on ships and stations, except on parts whose material
   starts with `glow`, `alien`, `leaf`, `cloth` or `foil`, or is `glass`, `soil`, `canvas` or `oak`. `rock`, `ore` and `ice` get

@@ -13,23 +13,25 @@ pub struct Lesson {
     pub title: &'static str,
     pub text: &'static str,
     pub keys: &'static str,
+    /// The same with a controller in hand. What it cannot do stays with the keyboard.
+    pub pad: &'static str,
 }
 
-const fn lesson(title: &'static str, text: &'static str, keys: &'static str) -> Lesson {
-    Lesson { title, text, keys }
+const fn lesson(title: &'static str, text: &'static str, keys: &'static str, pad: &'static str) -> Lesson {
+    Lesson { title, text, keys, pad }
 }
 
 pub const LESSONS: [Lesson; 10] = [
-    lesson("Turn the ship", "Move the mouse to swing the nose around. It behaves like a stick and centres itself.", "Mouse, or arrow keys. A and D roll."),
-    lesson("Open the throttle", "Run the engines up to full. The ship keeps the speed you set.", "W faster, S slower, X stop"),
-    lesson("Boost", "Hold the boost for a moment. It gets you out of most kinds of trouble.", "Shift"),
-    lesson("Drift", "Cut the flight assist at speed and turn. You keep sliding the way you were going.", "Hold Space while turning"),
-    lesson("Shoot the drone", "A practice drone is ahead. Target it, then put the crosshair on the small ring that leads it.", "T target, left mouse button or Return to fire"),
-    lesson("Pick up the crate", "Wrecks leave cargo behind. Fly close to one and the scoop will draw it in. The shape tells you what is inside.", "Crates show as small diamonds"),
-    lesson("Plot a course", "Open the chart, pick a system inside the circle and set the course.", "M"),
-    lesson("Jump", "Get clear of the station, then charge the drive. It takes a few seconds.", "J"),
-    lesson("Berth", "Fly down the lane of green lamps, nose towards the station, slower than 45. Drift into the cradle and it will clamp on.", "Aim for the open arms"),
-    lesson("Trade", "Sell what you scooped, or buy something this place makes. Prices differ from system to system, and that is your living.", "Market"),
+    lesson("Turn the ship", "Swing the nose around and get a feel for how the ship answers.", "Mouse or arrow keys. The mouse works like a stick and centres itself. A and D roll.", "Left stick. The right one rolls when pushed sideways."),
+    lesson("Open the throttle", "Run the engines up to full. The ship keeps the speed you set.", "W faster, S slower, X stop", "Right stick up faster, down slower. Circle stops."),
+    lesson("Boost", "Hold the boost for a moment. It gets you out of most kinds of trouble.", "Shift", "L2"),
+    lesson("Drift", "Cut the flight assist at speed and turn. You keep sliding the way you were going.", "Hold Space while turning", "Hold L1 while turning"),
+    lesson("Shoot the drone", "A practice drone is ahead. Target it, then put the crosshair on the small ring that leads it.", "T target, left mouse button or Return to fire", "R1 target, R2 fire"),
+    lesson("Pick up the crate", "Wrecks leave cargo behind. Fly close to one and the scoop will draw it in. The shape tells you what is inside.", "Crates show as small diamonds", "Crates show as small diamonds"),
+    lesson("Plot a course", "Open the chart, pick a system inside the circle and set the course.", "M, then the mouse, or arrow keys and Return", "On the keyboard: M, then arrow keys and Return"),
+    lesson("Jump", "Get clear of the station, then charge the drive. It takes a few seconds.", "J", "Cross"),
+    lesson("Berth", "Fly down the lane of green lamps, nose towards the station, slower than 45. Drift into the cradle and it will clamp on.", "Aim for the open arms", "Aim for the open arms. The D-pad slides the ship."),
+    lesson("Trade", "Sell what you scooped, or buy something this place makes. Prices differ from system to system, and that is your living.", "Market", "Market"),
 ];
 
 #[derive(Resource, Default)]
@@ -148,6 +150,6 @@ mod tests {
 
     #[test]
     fn every_lesson_says_what_to_press() {
-        assert!(LESSONS.iter().all(|l| !l.keys.is_empty() && l.text.ends_with('.') && l.title.len() < 24));
+        assert!(LESSONS.iter().all(|l| !l.keys.is_empty() && !l.pad.is_empty() && l.text.ends_with('.') && l.title.len() < 24));
     }
 }

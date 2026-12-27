@@ -1,0 +1,456 @@
+//! A PlayStation 5 controller. It flies the ship. The chart, the station and the menus belong to the keyboard.
+//!
+//! Apple's framework reads it, shakes it, stiffens its triggers and lights it. The buttons press the keys that do
+//! the same, so the rules of flying need not know about them.
+
+use bevy::{
+    ecs::system::NonSendMarker,
+    input::{InputSystems, keyboard::KeyboardInput, mouse::AccumulatedMouseMotion},
+    prelude::*,
+};
+use objc2::{AnyThread, msg_send, rc::Retained, runtime::ProtocolObject};
+use objc2_core_haptics::{CHHapticEngine, CHHapticEvent, CHHapticEventParameter, CHHapticEventParameterIDHapticIntensity, CHHapticEventParameterIDHapticSharpness, CHHapticEventTypeHapticContinuous, CHHapticPattern, CHHapticPatternPlayer};
+use objc2_foundation::{NSActivityOptions, NSArray, NSObjectProtocol, NSProcessInfo, ns_string};
+use objc2_game_controller::{GCColor, GCController, GCControllerDirectionPad, GCDualSenseAdaptiveTrigger, GCDualSenseGamepad, GCExtendedGamepad, GCHapticsLocalityDefault};
+
+use crate::{
+    dev::Dev,
+    play::{Cue, Note, Player, Screen, Ship},
+    settings::Settings,
+    ui::{Do, Front, Sheet},
+};
+
+/// The buttons that do something, by the names Sony gives them. On other controllers their places count.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Knob {
+    Cross,
+    Circle,
+    Square,
+    Triangle,
+    L1,
+    R1,
+    L2,
+    R2,
+    Up,
+    Down,
+    Left,
+    Right,
+    Options,
+}
+
+/// The key that does the same. Whatever is needed in a fight can be reached without letting go of a stick.
+const KEYS: [(Knob, KeyCode); 13] = [
+    (Knob::Cross, KeyCode::KeyJ),
+    (Knob::Circle, KeyCode::KeyX),
+    (Knob::Square, KeyCode::KeyV),
+    (Knob::Triangle, KeyCode::KeyB),
+    (Knob::L1, KeyCode::Space),
+    (Knob::R1, KeyCode::KeyT),
+    (Knob::L2, KeyCode::ShiftLeft),
+    (Knob::R2, KeyCode::ControlLeft),
+    (Knob::Up, KeyCode::KeyR),
+    (Knob::Down, KeyCode::KeyF),
+    (Knob::Left, KeyCode::KeyQ),
+    (Knob::Right, KeyCode::KeyE),
+    (Knob::Options, KeyCode::Escape),
+];
+
+/// Keys that fly the ship. The others may be in use while the controller does.
+const HELM: [KeyCode; 21] = [
+    KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyF, KeyCode::KeyX, KeyCode::KeyT, KeyCode::KeyJ, KeyCode::KeyB, KeyCode::KeyV,
+    KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight,
+];
+
+/// What the controller looks like at one moment. Up and right are positive.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Reading {
+    pub left: Vec2,
+    pub right: Vec2,
+    held: u16,
+}
+
+impl Reading {
+    pub fn sticks(left: Vec2, right: Vec2) -> Self {
+        Self { left, right, held: 0 }
+    }
+    pub fn hold(mut self, knob: Knob, down: bool) -> Self {
+        self.held |= (down as u16) << knob as u16;
+        self
+    }
+    fn holds(&self, knob: Knob) -> bool {
+        self.held & 1 << knob as u16 != 0
+    }
+    fn in_use(&self) -> bool {
+        self.held != 0 || self.left.length() > 0.3 || self.right.length() > 0.3
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct Pad {
+    /// One is connected.
+    pub here: bool,
+    /// It was the last to steer, so hints name its buttons.
+    pub flying: bool,
+    now: Reading,
+    /// Keys it holds down at the moment, one bit for each line of `KEYS`.
+    pressed: u16,
+    /// Test runs hold this one instead of a real one.
+    pub sim: Option<Reading>,
+}
+
+impl Pad {
+    /// Where the left stick points the nose.
+    pub fn helm(&self, speed: u8) -> Vec2 {
+        bend(self.now.left, speed)
+    }
+    /// Roll to the right and more throttle, from the right stick.
+    pub fn engines(&self) -> Vec2 {
+        apart(bend(self.now.right, 5))
+    }
+}
+
+/// Nothing happens around the middle and everything at the rim. In between small moves stay small.
+fn bend(raw: Vec2, speed: u8) -> Vec2 {
+    const SLACK: f32 = 0.09;
+    const RIM: f32 = 0.96;
+    let far = raw.length();
+    if far <= SLACK {
+        return Vec2::ZERO;
+    }
+    let t = ((far - SLACK) / (RIM - SLACK)).min(1.0);
+    raw / far * t.powf(2.3 - 0.13 * speed as f32)
+}
+
+/// Two controls share the right stick. The lesser push only counts once it is clearly meant.
+fn apart(v: Vec2) -> Vec2 {
+    let rest = |a: f32, b: f32| a.signum() * (a.abs() - 0.5 * b.abs()).max(0.0);
+    Vec2::new(rest(v.x, v.y), rest(v.y, v.x))
+}
+
+/// How much of the stick counts this far off the point to aim at. A thumb is not as steady as a hand on a mouse.
+pub fn steady(angle: f32) -> f32 {
+    0.45 + 0.55 * ((angle - 0.03) / 0.13).clamp(0.0, 1.0)
+}
+
+/// What the hands feel: strength, sharpness and seconds.
+fn thump(cue: Cue, me: Vec3) -> Option<(f32, f32, f32)> {
+    match cue {
+        Cue::Fire(at) if at.distance(me) < 12.0 => Some((0.28, 0.9, 0.05)),
+        Cue::ShieldHit(at) if at.distance(me) < 25.0 => Some((0.45, 0.7, 0.10)),
+        Cue::Hurt => Some((0.95, 0.35, 0.28)),
+        Cue::Boom(at) => Some((60.0 / at.distance(me).max(60.0), 0.10, 0.55)).filter(|t| t.0 > 0.1),
+        Cue::Scoop => Some((0.30, 0.6, 0.09)),
+        Cue::Charge => Some((0.35, 0.15, 0.60)),
+        Cue::Leap => Some((1.0, 0.2, 0.90)),
+        Cue::Arrive => Some((0.75, 0.2, 0.45)),
+        Cue::Clamp => Some((0.90, 0.8, 0.16)),
+        Cue::Launch => Some((0.60, 0.3, 0.45)),
+        Cue::Deny => Some((0.25, 0.9, 0.06)),
+        Cue::Alarm => Some((0.50, 0.7, 0.20)),
+        _ => None,
+    }
+}
+
+/// The light bar says how the ship is: teal with its shield up, amber without, red when the hull goes.
+fn glow(shield: f32, hull: f32) -> Vec3 {
+    let (teal, amber, red) = (Vec3::new(0.02, 0.75, 0.50), Vec3::new(1.0, 0.42, 0.03), Vec3::new(1.0, 0.02, 0.0));
+    if hull < 0.35 { red } else { amber.lerp(teal, shield.clamp(0.0, 1.0)) }
+}
+
+/// How a trigger pushes back.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Grip {
+    #[default]
+    Loose,
+    /// Gives way with a click, like the trigger of a gun.
+    Click,
+    /// Firm from the point where it starts to work.
+    Firm,
+    /// Hardly moves at all.
+    Stuck,
+}
+
+/// What Apple's framework hands out. It wants to stay on the main thread.
+#[derive(Default)]
+struct Kit {
+    controller: Option<Retained<GCController>>,
+    engine: Option<Retained<CHHapticEngine>>,
+    grips: (Grip, Grip),
+    light: Vec3,
+    /// Keeps the display on. To macOS a controller alone does not count as somebody being there.
+    awake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+pub struct PadPlugin;
+impl Plugin for PadPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().after(InputSystems)).add_systems(Update, (lost, feel, stay_awake));
+    }
+}
+
+fn read(_main_thread: NonSendMarker, dev: Res<Dev>, windows: Query<&Window>, mut pad: ResMut<Pad>, mut kit: NonSendMut<Kit>, mut notes: MessageWriter<Note>) {
+    // Test runs must not depend on what lies on the desk.
+    let found = if dev.view.is_some() || dev.active() { None } else { connected() };
+    let here = found.is_some() || pad.sim.is_some();
+    if here && !pad.here {
+        pad.flying = true;
+        notes.write(Note("Controller connected. It flies the ship, the keyboard does the rest.".into()));
+    }
+    pad.here = here;
+    let same = match (&found, &kit.controller) { (Some(a), Some(b)) => Retained::as_ptr(a) == Retained::as_ptr(b), (None, None) => true, _ => false };
+    if !same {
+        *kit = Kit { controller: found.clone(), awake: kit.awake.take(), ..default() };
+    }
+    let awake = windows.iter().any(|w| w.focused);
+    let now = match (pad.sim, found.and_then(|c| unsafe { c.extendedGamepad() })) {
+        (Some(sim), _) => sim,
+        (None, Some(real)) if awake => look(&real),
+        _ => default(),
+    };
+    pad.now = now;
+}
+
+/// The controller used last, if it has two sticks.
+fn connected() -> Option<Retained<GCController>> {
+    // SAFETY: called on the main thread, where the framework delivers its events.
+    unsafe {
+        let fits = |c: &Retained<GCController>| c.extendedGamepad().is_some();
+        GCController::current().filter(fits).or_else(|| GCController::controllers().iter().find(fits))
+    }
+}
+
+fn look(p: &GCExtendedGamepad) -> Reading {
+    // SAFETY: plain reads of the latest values, on the main thread.
+    unsafe {
+        let stick = |d: Retained<GCControllerDirectionPad>| Vec2::new(d.xAxis().value(), d.yAxis().value());
+        let cross = p.dpad();
+        Reading::sticks(stick(p.leftThumbstick()), stick(p.rightThumbstick()))
+            .hold(Knob::Cross, p.buttonA().isPressed())
+            .hold(Knob::Circle, p.buttonB().isPressed())
+            .hold(Knob::Square, p.buttonX().isPressed())
+            .hold(Knob::Triangle, p.buttonY().isPressed())
+            .hold(Knob::L1, p.leftShoulder().isPressed())
+            .hold(Knob::R1, p.rightShoulder().isPressed())
+            // The points where `Grip` starts to push back.
+            .hold(Knob::L2, p.leftTrigger().value() > 0.35)
+            .hold(Knob::R2, p.rightTrigger().value() > 0.45)
+            .hold(Knob::Up, cross.up().isPressed())
+            .hold(Knob::Down, cross.down().isPressed())
+            .hold(Knob::Left, cross.left().isPressed())
+            .hold(Knob::Right, cross.right().isPressed())
+            .hold(Knob::Options, p.buttonMenu().isPressed())
+    }
+}
+
+/// Buttons become keys while the ship can be flown. Options also ends the pause it started.
+fn press(
+    mut pad: ResMut<Pad>,
+    screen: Res<State<Screen>>,
+    front: Res<Front>,
+    mouse: Res<AccumulatedMouseMotion>,
+    mut typed: MessageReader<KeyboardInput>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut nudge: Local<f32>,
+) {
+    let up = *screen.get() == Screen::Flight;
+    let helm = up && front.sheet == Sheet::None;
+    for (i, (knob, key)) in KEYS.into_iter().enumerate() {
+        let want = pad.now.holds(knob) && (helm || up && knob == Knob::Options);
+        let bit = 1 << i;
+        match (want, pad.pressed & bit != 0) {
+            (true, false) => keys.press(key),
+            (false, true) => keys.release(key),
+            _ => continue,
+        }
+        pad.pressed ^= bit;
+    }
+    // Real keys and a real push of the mouse, not a table that shakes.
+    let typing = typed.read().filter(|k| k.state.is_pressed() && HELM.contains(&k.key_code)).count() > 0;
+    *nudge = (*nudge + mouse.delta.length()) * 0.9;
+    if !helm {
+        return;
+    }
+    let flying = if pad.now.in_use() { true } else { pad.flying && !typing && *nudge < 80.0 };
+    if flying != pad.flying {
+        pad.flying = flying;
+    }
+}
+
+/// An empty battery must not cost the ship.
+fn lost(pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, mut had: Local<bool>, mut out: MessageWriter<Do>, mut hint: MessageWriter<Note>) {
+    let gone = *had && !pad.here && pad.flying;
+    *had = pad.here;
+    if gone && *screen.get() == Screen::Flight && front.sheet == Sheet::None {
+        out.write(Do::Open(Sheet::Pause));
+        hint.write(Note("The controller is gone. Mouse and keyboard fly the ship as well.".into()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn feel(
+    mut cues: MessageReader<Cue>,
+    pad: Res<Pad>,
+    settings: Res<Settings>,
+    screen: Res<State<Screen>>,
+    front: Res<Front>,
+    player: Query<(&Transform, &Ship), With<Player>>,
+    mut kit: NonSendMut<Kit>,
+) {
+    let kit = &mut *kit;
+    let Some(controller) = &kit.controller else { return cues.clear() };
+    let me = player.single().ok().filter(|_| *screen.get() == Screen::Flight);
+
+    let light = me.map_or(Vec3::new(1.0, 0.42, 0.03), |(_, s)| glow(s.shield / s.shield_max, s.hull / s.hull_max));
+    if light.distance(kit.light) > 0.03 {
+        kit.light = light;
+        // SAFETY: on the main thread. The framework copies the colour.
+        unsafe {
+            if let Some(bar) = controller.light() {
+                bar.setColor(&GCColor::initWithRed_green_blue(GCColor::alloc(), light.x, light.y, light.z));
+            }
+        }
+    }
+
+    let on = settings.rumble && pad.flying;
+    let grips = match me {
+        Some((_, ship)) if on && front.sheet == Sheet::None => (Grip::Firm, if ship.jammed { Grip::Stuck } else { Grip::Click }),
+        _ => default(),
+    };
+    if grips != kit.grips {
+        kit.grips = grips;
+        // SAFETY: on the main thread, with positions and strengths between 0 and 1.
+        unsafe {
+            if let Some(sense) = controller.extendedGamepad().and_then(|p| p.downcast::<GCDualSenseGamepad>().ok()) {
+                stiffen(&sense.leftTrigger(), grips.0);
+                stiffen(&sense.rightTrigger(), grips.1);
+            }
+        }
+    }
+
+    // One at a time, the strongest. More of them only blur.
+    let at = me.map_or(Vec3::INFINITY, |(t, _)| t.translation);
+    let strongest = cues.read().filter_map(|c| thump(*c, at)).max_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some(what) = strongest.filter(|_| on)
+        && shake(&mut kit.engine, controller, what).is_none()
+    {
+        // macOS stops the engine when it likes. The next one starts a new one.
+        kit.engine = None;
+    }
+}
+
+/// SAFETY: call on the main thread.
+unsafe fn stiffen(trigger: &GCDualSenseAdaptiveTrigger, grip: Grip) {
+    unsafe {
+        match grip {
+            Grip::Loose => trigger.setModeOff(),
+            Grip::Click => trigger.setModeWeaponWithStartPosition_endPosition_resistiveStrength(0.25, 0.45, 0.55),
+            Grip::Firm => trigger.setModeFeedbackWithStartPosition_resistiveStrength(0.35, 0.35),
+            Grip::Stuck => trigger.setModeFeedbackWithStartPosition_resistiveStrength(0.05, 1.0),
+        }
+    }
+}
+
+fn shake(engine: &mut Option<Retained<CHHapticEngine>>, controller: &GCController, (strength, sharpness, seconds): (f32, f32, f32)) -> Option<()> {
+    // SAFETY: on the main thread. The names of the parameters are constants of the framework, and the bindings only
+    // leave out `createEngineWithLocality:` on macOS, which has had it since version 11.
+    unsafe {
+        if engine.is_none() {
+            let new: Option<Retained<CHHapticEngine>> = msg_send![&*controller.haptics()?, createEngineWithLocality: GCHapticsLocalityDefault];
+            let new = new?;
+            new.startAndReturnError().ok()?;
+            *engine = Some(new);
+        }
+        let part = |name, v| CHHapticEventParameter::initWithParameterID_value(CHHapticEventParameter::alloc(), name, v);
+        let parts = NSArray::from_retained_slice(&[part(CHHapticEventParameterIDHapticIntensity, strength), part(CHHapticEventParameterIDHapticSharpness, sharpness)]);
+        let event = CHHapticEvent::initWithEventType_parameters_relativeTime_duration(CHHapticEvent::alloc(), CHHapticEventTypeHapticContinuous, &parts, 0.0, seconds as f64);
+        let pattern = CHHapticPattern::initWithEvents_parameters_error(CHHapticPattern::alloc(), &NSArray::from_retained_slice(&[event]), &NSArray::new()).ok()?;
+        engine.as_ref()?.createPlayerWithPattern_error(&pattern).ok()?.startAtTime_error(0.0).ok()
+    }
+}
+
+fn stay_awake(pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, windows: Query<&Window>, mut kit: NonSendMut<Kit>) {
+    let busy = pad.flying && kit.controller.is_some() && *screen.get() == Screen::Flight && front.sheet == Sheet::None && windows.iter().any(|w| w.focused);
+    if busy == kit.awake.is_some() {
+        return;
+    }
+    let process = NSProcessInfo::processInfo();
+    match kit.awake.take() {
+        // SAFETY: this is the token that came from the call below.
+        Some(token) => unsafe { process.endActivity(&token) },
+        None => kit.awake = Some(process.beginActivityWithOptions_reason(NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled, ns_string!("Flying with a controller"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stick_at_rest_does_nothing_and_at_the_rim_everything() {
+        for speed in 1..=crate::settings::SWIFTEST {
+            assert_eq!(bend(Vec2::new(0.06, -0.05), speed), Vec2::ZERO);
+            assert!((bend(Vec2::X, speed).x - 1.0).abs() < 1e-5);
+            // Pushed into a corner it reads more than 1 on some controllers.
+            assert!(bend(Vec2::splat(0.9), speed).length() < 1.0001);
+            let small = bend(Vec2::new(0.0, 0.4), speed);
+            assert!(small.x == 0.0 && small.y > 0.0 && small.y < 0.4, "{speed}: {small}");
+        }
+        assert!(bend(Vec2::Y * 0.5, 9).y > bend(Vec2::Y * 0.5, 2).y);
+    }
+
+    #[test]
+    fn throttle_does_not_roll_the_ship_by_accident() {
+        assert_eq!(apart(Vec2::new(0.3, 0.9)).x, 0.0);
+        assert_eq!(apart(Vec2::new(-1.0, 0.0)), Vec2::new(-1.0, 0.0));
+        assert!(apart(Vec2::new(0.7, 0.7)).min_element() > 0.3);
+    }
+
+    #[test]
+    fn every_button_has_a_key_of_its_own_that_flies() {
+        for (i, (knob, key)) in KEYS.into_iter().enumerate() {
+            assert!(KEYS[i + 1..].iter().all(|(k, c)| *k != knob && *c != key), "{knob:?}");
+            assert!(HELM.contains(&key) || knob == Knob::Options, "{knob:?}");
+            let r = Reading::default().hold(knob, true);
+            assert!(r.holds(knob) && r.in_use() && KEYS.iter().filter(|(k, _)| r.holds(*k)).count() == 1);
+        }
+    }
+
+    #[test]
+    fn aiming_gets_calmer_near_the_mark_but_never_stops() {
+        assert_eq!((steady(0.0), steady(1.0)), (0.45, 1.0));
+        assert!((0..20).all(|i| steady(i as f32 * 0.01) <= steady((i + 1) as f32 * 0.01)));
+    }
+
+    #[test]
+    fn only_what_happens_to_this_ship_is_felt() {
+        let far = Vec3::X * 4000.0;
+        assert!([Cue::Fire(far), Cue::ShieldHit(far), Cue::Hit(far), Cue::Boom(far), Cue::Coin, Cue::Click].into_iter().all(|c| thump(c, Vec3::ZERO).is_none()));
+        for cue in [Cue::Fire(Vec3::ZERO), Cue::ShieldHit(Vec3::ZERO), Cue::Hurt, Cue::Boom(Vec3::ZERO), Cue::Scoop, Cue::Charge, Cue::Leap, Cue::Arrive, Cue::Clamp, Cue::Launch, Cue::Deny, Cue::Alarm] {
+            let (strength, sharpness, seconds) = thump(cue, Vec3::ZERO).unwrap();
+            assert!((0.0..=1.0).contains(&strength) && (0.0..=1.0).contains(&sharpness) && seconds < 1.0, "{cue:?}");
+        }
+        assert!(glow(1.0, 1.0).y > glow(0.0, 1.0).y && glow(1.0, 0.2) == glow(0.0, 0.2));
+    }
+
+    /// Apple lets a program make up a controller. This one checks that each button ends up where it belongs.
+    #[test]
+    fn a_made_up_controller_reads_right() {
+        unsafe {
+            let made = GCController::controllerWithExtendedGamepad();
+            let p = made.extendedGamepad().unwrap();
+            assert_eq!(look(&p), Reading::default());
+            p.leftThumbstick().setValueForXAxis_yAxis(-0.5, 1.0);
+            p.rightThumbstick().setValueForXAxis_yAxis(0.25, -1.0);
+            for (button, knob) in [(p.buttonA(), Knob::Cross), (p.buttonB(), Knob::Circle), (p.buttonX(), Knob::Square), (p.buttonY(), Knob::Triangle), (p.leftShoulder(), Knob::L1), (p.rightShoulder(), Knob::R1), (p.leftTrigger(), Knob::L2), (p.rightTrigger(), Knob::R2), (p.buttonMenu(), Knob::Options)] {
+                button.setValue(1.0);
+                let r = look(&p);
+                assert_eq!((r.held, r.left, r.right), (1 << knob as u16, Vec2::new(-0.5, 1.0), Vec2::new(0.25, -1.0)), "{knob:?}");
+                button.setValue(0.0);
+            }
+            for (x, y, knob) in [(0.0, 1.0, Knob::Up), (0.0, -1.0, Knob::Down), (-1.0, 0.0, Knob::Left), (1.0, 0.0, Knob::Right)] {
+                p.dpad().setValueForXAxis_yAxis(x, y);
+                assert_eq!(look(&p).held, 1 << knob as u16, "{knob:?}");
+            }
+        }
+    }
+}

@@ -4,7 +4,8 @@
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
 //!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
-//!                          ui-learn (goes through every lesson, pressing the keys a player would)
+//!                          ui-learn (goes through every lesson, pressing the keys a player would),
+//!                          ui-pad (the same with a made-up controller, and the menus on the keyboard)
 //!   APEX_SYSTEM=12         which system to look at it in
 //!                          (for ui-tour the kind of station to visit, 0 to 6; for ui-come the kind of visitor, 0 to 2)
 //!
@@ -12,6 +13,7 @@
 //!
 //!   APEX_SIZE=3200x1800    how large, 1920x1080 otherwise
 //!   APEX_SETTINGS={..}     settings as in settings.json
+//!   APEX_PAD=1             as if a controller were connected
 //!   APEX_SCALE=0.6         draw the 3D picture at this share of that size, or "auto" as in a real game
 //!
 //! Pictures are drawn to an image in memory, so no window appears.
@@ -37,6 +39,7 @@ use crate::{
     scene::{Arrive, MainCamera, Models, Plated},
     sky::Place,
     tutor::Tutor,
+    pad::{Knob, Pad, Reading},
     ui::{Desk, Do, Front, Sheet, Tab},
 };
 
@@ -48,6 +51,7 @@ pub struct Dev {
     frame: u32,
     pub view: Option<String>,
     pub system: Option<usize>,
+    pad: bool,
     canvas: Option<Handle<Image>>,
     leave: Option<f32>,
     step: u32,
@@ -61,6 +65,7 @@ impl Dev {
             film: var("APEX_FILM").and_then(|s| s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))),
             view: var("APEX_VIEW"),
             system: var("APEX_SYSTEM").and_then(|s| s.parse().ok()),
+            pad: var("APEX_PAD").is_some(),
             ..default()
         }
     }
@@ -261,7 +266,7 @@ pub fn walk(
             ("ui-quit", 0) => { out.write(Do::Open(Sheet::Quit)); }
             ("ui-lesson", 0) => { out.write(Do::Lessons); }
             ("ui-learn", 0) => { out.write(Do::Lessons); }
-            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn", _) => {}
+            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad", _) => {}
             (_, 0) => { out.write(Do::BeginAnyway); }
             ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
             ("ui-yard", 1) => {
@@ -455,12 +460,22 @@ pub fn learn(
     ships: Query<(&Transform, &Motion, &Side)>,
     crates: Query<&Transform, With<Pod>>,
     traffic: Res<Traffic>,
-    (mut last, mut wait, mut pressed): (Local<Option<usize>>, Local<f32>, Local<bool>),
+    mut pad: ResMut<Pad>,
+    (mut last, mut wait, mut pressed, mut taps): (Local<Option<usize>>, Local<f32>, Local<bool>, Local<usize>),
 ) {
     use KeyCode::*;
+    let gamepad = dev.view.as_deref() == Some("ui-pad");
+    if gamepad || dev.pad {
+        pad.sim = Some(Reading::default());
+    }
+    if gamepad {
+        for key in [ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Enter, Tab, Escape, KeyM] {
+            keys.release(key);
+        }
+    }
     // The other scenes only ever need one key, at the right moment.
     let press = match dev.view.as_deref() {
-        Some("ui-learn") => None,
+        Some("ui-learn" | "ui-pad") => None,
         Some("ui-rob") if traffic.hinted => Some(KeyG),
         Some("ui-bribe") if matches!(traffic.check, Check::Aboard { left, .. } if left < 4.0) => Some(KeyG),
         Some("ui-dump") if matches!(traffic.check, Check::Hailed { .. }) => Some(KeyC),
@@ -480,12 +495,35 @@ pub fn learn(
         *wait = now + 1.0;
         keys.release_all();
         hands.auto = None;
+        *taps = 0;
     }
-    if now < *wait {
+    // Keys pressed before the first screen is there would be lost.
+    if now < *wait || now < 2.0 {
         return;
     }
     let me = player.single().ok();
+    let stick = Reading::sticks;
+    let mut tap = |keys: &mut ButtonInput<KeyCode>, list: &[KeyCode]| {
+        if let Some(key) = list.get(*taps) {
+            keys.press(*key);
+        }
+        *taps += 1;
+        *wait = now + 0.5;
+    };
     match (tutor.step, me) {
+        // To the settings, two pages on, one step faster, back, and into the first flight.
+        (None, _) if gamepad && !tutor.passed => tap(&mut keys, &[ArrowDown, ArrowDown, ArrowDown, Enter, Tab, Tab, ArrowDown, ArrowRight, Escape, Enter]),
+        (Some(0), _) if gamepad => pad.sim = Some(stick(Vec2::NEG_X, Vec2::ZERO)),
+        (Some(1), _) if gamepad => pad.sim = Some(stick(Vec2::ZERO, Vec2::Y)),
+        (Some(2), _) if gamepad => pad.sim = Some(Reading::default().hold(Knob::L2, true)),
+        (Some(3), _) if gamepad => pad.sim = Some(stick(Vec2::Y, Vec2::ZERO).hold(Knob::L1, true)),
+        (Some(6), _) if gamepad => tap(&mut keys, &[KeyM, ArrowRight, ArrowRight, Enter]),
+        (Some(7), Some((me, _))) if gamepad => {
+            let clear = me.translation.length() > 720.0;
+            hands.auto = (course.leap == Leap::Idle && !clear).then(|| Stick { throttle: 1.0, ..default() });
+            pad.sim = Some(Reading::default().hold(Knob::Cross, course.to.is_some() && course.leap == Leap::Idle && clear));
+        }
+        (Some(9), _) if gamepad => tap(&mut keys, &[ArrowDown, ArrowDown, Enter]),
         (Some(0), _) => keys.press(ArrowLeft),
         (Some(1), _) => keys.press(KeyW),
         (Some(2), _) => keys.press(ShiftLeft),

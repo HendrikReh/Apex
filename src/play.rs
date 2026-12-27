@@ -11,6 +11,8 @@ use crate::{
     folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
     galaxy::Rng,
     market::{CAPTIVES, GOODS, ICE, LAWLESS, UNSTAMPED},
+    menu::Ring,
+    pad::Pad,
     scene::{Arrive, Drift, FOV, MainCamera, Models, Plated, Rock, STATION},
     settings::Settings,
     solid,
@@ -437,12 +439,12 @@ fn player_input(
     mut course: ResMut<Course>,
     life: Res<Life>,
     drift: Res<Drift>,
-    mut player: Query<(&Transform, &mut Stick), With<Player>>,
-    others: Query<(Entity, &Transform, &Side), Without<Player>>,
+    mut player: Query<(&Transform, &Motion, &mut Stick), With<Player>>,
+    others: Query<(Entity, &Transform, &Motion, &Side), Without<Player>>,
     traffic: Res<Traffic>,
-    (mut notes, mut cues): (MessageWriter<Note>, MessageWriter<Cue>),
+    (pad, ring, mut notes, mut cues): (Res<Pad>, Res<Ring>, MessageWriter<Note>, MessageWriter<Cue>),
 ) {
-    let Ok((at, mut stick)) = player.single_mut() else { return };
+    let Ok((at, motion, mut stick)) = player.single_mut() else { return };
     let dt = time.delta_secs();
     if dt == 0.0 {
         return;
@@ -459,30 +461,39 @@ fn player_input(
     }
     // Drifts back to the middle, slowly enough to hold a turn.
     hands.stick *= (-1.1 * dt).exp();
-    hands.throttle = (hands.throttle + axis(&[KeyS], &[KeyW]) * dt * 0.8).clamp(0.0, 1.0);
+    let mut helm = pad.helm(settings.stick_speed);
+    let engines = pad.engines();
+    hands.throttle = (hands.throttle + (axis(&[KeyS], &[KeyW]) + engines.y) * dt * 0.8).clamp(0.0, 1.0);
     if keys.just_pressed(KeyX) {
         hands.throttle = 0.0;
     }
     if keys.just_pressed(KeyV) {
         hands.cockpit = !hands.cockpit;
     }
+    let hostile = |side: &Side| enemies(*side, Side::Player, traffic.quarrel());
+    if helm != Vec2::ZERO
+        && let Some((_, t, m, _)) = target.0.and_then(|t| others.get(t).ok()).filter(|o| hostile(o.3) && o.1.translation.distance(at.translation) < 1100.0)
+        && let Some(goal) = flight::lead(at.translation, t.translation, m.velocity - motion.velocity, SHOT_SPEED)
+    {
+        helm *= crate::pad::steady(at.forward().angle_between(goal - at.translation));
+    }
     let pull = |v: f32| v.signum() * (v.abs() - 0.04).max(0.0) / 0.96;
     *stick = Stick {
-        turn: Vec3::new(axis(&[ArrowDown], &[ArrowUp]) * settings.up() - pull(hands.stick.y), axis(&[ArrowRight], &[ArrowLeft]) - pull(hands.stick.x), axis(&[KeyD], &[KeyA])),
+        turn: Vec3::new((axis(&[ArrowDown], &[ArrowUp]) + helm.y) * settings.up() - pull(hands.stick.y), axis(&[ArrowRight], &[ArrowLeft]) - helm.x - pull(hands.stick.x), axis(&[KeyD], &[KeyA]) - engines.x),
         throttle: hands.throttle,
         strafe: Vec2::new(axis(&[KeyQ], &[KeyE]), axis(&[KeyF], &[KeyR])),
         boost: keys.any_pressed([ShiftLeft, ShiftRight]),
         drift: keys.pressed(Space),
-        fire: buttons.pressed(MouseButton::Left) || keys.any_pressed([ControlLeft, Enter]),
+        fire: buttons.pressed(MouseButton::Left) || keys.pressed(ControlLeft) || keys.pressed(Enter) && !ring.held,
     };
 
     if keys.just_pressed(KeyT) || buttons.just_pressed(MouseButton::Right) {
         // Whatever is closest to the crosshair, enemies first.
         target.0 = others
             .iter()
-            .map(|(e, t, side)| {
+            .map(|(e, t, _, side)| {
                 let gap = t.translation - at.translation;
-                (e, at.forward().angle_between(gap) - if enemies(*side, Side::Player, traffic.quarrel()) { 0.6 } else { 0.0 })
+                (e, at.forward().angle_between(gap) - if hostile(side) { 0.6 } else { 0.0 })
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|t| t.0);
