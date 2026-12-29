@@ -128,6 +128,7 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `tools/build_models.py`, `tools/stations.py` | Ships and the build itself; stations |
 | `tools/cargo.py`, `tools/orbit.py` | One container for each kind of good; satellites, wrecks and rocks |
 | `tools/build_audio.py` | Sounds and music |
+| `tools/make_voice.py` | Everything the ship's computer says, in both of its voices |
 | `tools/pages.sh` | Takes the pictures and the film for the project page (needs ffmpeg and ImageMagick) |
 | `AGENTS.md` | Rules and facts for coding agents. `CLAUDE.md` only imports it |
 | `pages/` | Project page and help. Not online, open `pages/index.html` in a browser |
@@ -140,6 +141,14 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 
 ```bash
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/build_audio.py
+```
+
+The voices of the ship's computer are recorded with the open speech model
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M). The model is not in this repository. The top of the script says which
+files and packages it needs:
+
+```bash
+PYTHON_WITH_KOKORO tools/make_voice.py MODEL_FOLDER
 ```
 
 ## Test
@@ -167,6 +176,6 @@ your saved career.
 changes, as long as nobody makes money with it. Pass the licence and its "Required Notice" line on with every copy. This
 covers everything in this repository: code, models, pictures, sounds, music and texts.
 
-Bevy and the other libraries the build downloads have their own licences. The marked sections at the end of
-`AGENTS.md` and the folders `.agents`, `.beads`, `.codex` and `.cursor` come from the issue tracker
-[Beads](https://github.com/gastownhall/beads) and are under its MIT licence.
+The speech model Kokoro-82M is under the Apache License 2.0. Bevy and the other libraries the build downloads have their own
+licences. The marked sections at the end of `AGENTS.md` and the folders `.agents`, `.beads`, `.codex` and `.cursor` come from
+the issue tracker [Beads](https://github.com/gastownhall/beads) and are under its MIT licence.

@@ -1,5 +1,5 @@
 //! What you hear: effects placed in space, engine and station beds, and music that follows the danger.
-//! Every file comes from tools/build_audio.py.
+//! Every file comes from tools/build_audio.py, the lines of the ship's computer from tools/make_voice.py.
 
 use bevy::{
     audio::{PlaybackMode, SpatialScale, Volume},
@@ -218,6 +218,27 @@ mod tests {
         }
         for cue in [Cue::Fire(Vec3::ZERO), Cue::Hit(Vec3::ZERO), Cue::ShieldHit(Vec3::ZERO), Cue::Boom(Vec3::ZERO), Cue::Hurt, Cue::Scoop, Cue::Charge, Cue::Leap, Cue::Arrive, Cue::Clamp, Cue::Launch, Cue::Deny, Cue::Coin, Cue::Click, Cue::Alarm] {
             assert!(EFFECTS.contains(&recipe(&cue).0));
+        }
+    }
+
+    /// The script knows the lines. Both voices have to say all of them, and nothing that was dropped.
+    #[test]
+    fn both_voices_know_every_line() {
+        let script = include_str!("../tools/make_voice.py");
+        let list = script.split_once("\nLINES = {\n").unwrap().1.split_once("\n}\n").unwrap().0;
+        let mut lines: Vec<_> = list.lines().map(|l| l.trim().trim_start_matches('"').split_once("\": (").unwrap().0.to_string()).collect();
+        lines.sort();
+        assert!(lines.len() > 20);
+        for voice in ["twins", "many"] {
+            let folder = audio(voice).with_file_name("voice").join(voice);
+            let mut said: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "ogg")).collect();
+            for file in &said {
+                let sound = AudioSource { bytes: std::fs::read(file).unwrap().into() };
+                assert!(bevy::audio::Decodable::decoder(&sound).count() > 44_100, "{file:?} is too short");
+            }
+            said.sort();
+            let said: Vec<_> = said.iter().map(|f| f.file_stem().unwrap().to_str().unwrap().to_string()).collect();
+            assert_eq!(said, lines, "run tools/make_voice.py {voice}");
         }
     }
 }
