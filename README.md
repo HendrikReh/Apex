@@ -134,7 +134,7 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `tools/cargo.py`, `tools/orbit.py` | One container for each kind of good; satellites, wrecks and rocks |
 | `tools/build_audio.py` | Sounds and music |
 | `tools/make_voice.py` | Everything the ship's computer says, in both of its voices |
-| `tools/pages.sh` | Takes the pictures and the film for the project page (needs ffmpeg and ImageMagick) |
+| `tools/pages.sh` | Takes the pictures and the film for the project page, or only the pictures named (needs ffmpeg and ImageMagick) |
 | `AGENTS.md` | Rules and facts for coding agents. `CLAUDE.md` only imports it |
 | `pages/` | Project page and help. Not online, open `pages/index.html` in a browser |
 

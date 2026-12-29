@@ -13,8 +13,9 @@ const CLOSE: f32 = 1500.0;
 /// A fight is over once every foe has been farther away than this for a while.
 const PARTED: f32 = 2200.0;
 const A_WHILE: f32 = 3.0;
-/// The Moth hides from it until a pilot could almost make it out by eye.
-const MOTH: f32 = 600.0;
+/// The Moth hides from it until it is near. At 600 m, where a pilot can just make it out by eye, one in a hundred would ever show on the way to a
+/// station. From here it is one in twenty to one in four, and there is time to turn after it.
+const MOTH: f32 = 1500.0;
 /// Crates are small. The marks in front of the ship end here as well.
 pub const CRATES: f32 = 2500.0;
 

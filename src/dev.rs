@@ -6,6 +6,7 @@
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
+//!                          ui-raid (three raiders at once, by the real way in), ui-hired (flies out and calls the berthing pilot),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would),
 //!                          ui-pad (the same with a made-up controller, and the menus on the keyboard)
 //!   APEX_SYSTEM=12         which system to look at it in
@@ -306,7 +307,7 @@ pub fn walk(
                 front.retired = view == "ui-retired";
                 next.set(Screen::Over);
             }
-            ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn", 1) => { out.write(Do::Launch); }
+            ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn" | "ui-raid", 1) => { out.write(Do::Launch); }
             // Everyone at once, by the real way in. APEX_SYSTEM is the kind of visitor: 0, 1 or 2.
             ("ui-come", 1) => {
                 life.0.price = 900;
@@ -399,6 +400,12 @@ pub fn walk(
                     commands.spawn((Pod(i), Motion::default(), Transform::from_translation(me.translation + me.right() * x + me.forward() * 700.0)));
                 }
             }
+            ("ui-raid", 3) => (traffic.least, traffic.raid_in) = (3, 0.0),
+            ("ui-hired", 1) => {
+                life.0.credits = 5_000;
+                out.write(Do::Fit(crate::career::Fitting::Pilot));
+            }
+            ("ui-hired", 2) => { out.write(Do::Launch); }
             ("ui-warn", 2) => traffic.calm = true,
             // Lances at 3.6 s, shield at 7.6 s, hull at 13.6 s, fuel at 15.6 s and everything at 17.6 s.
             ("ui-warn", 7 | 17 | 32 | 37 | 42) => {
@@ -451,6 +458,9 @@ pub fn walk(
                 life.0.fuel = life.0.range();
             }
         }
+    }
+    if view == "ui-hired" && !hands.hired && player.single().is_ok() {
+        hands.auto = Some(Stick { throttle: 1.0, ..default() });
     }
     if view == "ui-tour" {
         for deed in deeds.read() {
@@ -555,6 +565,7 @@ pub fn learn(
         Some("ui-rob") if traffic.hinted => Some(KeyG),
         Some("ui-bribe") if matches!(traffic.check, Check::Aboard { left, .. } if left < 4.0) => Some(KeyG),
         Some("ui-dump") if matches!(traffic.check, Check::Hailed { .. }) => Some(KeyC),
+        Some("ui-hired") if player.single().is_ok_and(|(me, _)| me.translation.length() > 1200.0) => Some(KeyB),
         _ => return,
     };
     if let Some(key) = press {
