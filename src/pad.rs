@@ -154,7 +154,7 @@ fn thump(cue: Cue, me: Vec3) -> Option<(f32, f32, f32)> {
 /// The light bar says how the ship is: teal with its shield up, amber without, red when the hull goes.
 fn glow(shield: f32, hull: f32) -> Vec3 {
     let (teal, amber, red) = (Vec3::new(0.02, 0.75, 0.50), Vec3::new(1.0, 0.42, 0.03), Vec3::new(1.0, 0.02, 0.0));
-    if hull < 0.35 { red } else { amber.lerp(teal, shield.clamp(0.0, 1.0)) }
+    if hull < crate::warn::FAILING { red } else { amber.lerp(teal, shield.clamp(0.0, 1.0)) }
 }
 
 /// How a trigger pushes back.

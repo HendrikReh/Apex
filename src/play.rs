@@ -9,7 +9,7 @@ use crate::{
     duty::{self, Check, Down, Errand, Quarry, Ward},
     flight::{self, BURR, Berth, COIL, DRAYMAN, Foe, Handling, LANE, LANTERN, MOTH, Mind, Motion, RAMPART, REEDS, SALTWING, SHARD, SNARE, Stick},
     folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
-    galaxy::Rng,
+    galaxy::{Galaxy, Rng},
     market::{CAPTIVES, GOODS, ICE, LAWLESS, UNSTAMPED},
     menu::Ring,
     pad::Pad,
@@ -17,6 +17,7 @@ use crate::{
     settings::Settings,
     solid,
     sky::Local as InSystem,
+    warn::COOLED,
 };
 
 pub const SHOT_SPEED: f32 = 900.0;
@@ -52,7 +53,8 @@ pub struct Ship {
     muzzles: &'static [Vec3],
     next: usize,
     reload: f32,
-    rest: f32,
+    /// Seconds until the shield starts to come back.
+    pub rest: f32,
     skill: f32,
     pub struck_by: Option<Side>,
 }
@@ -113,8 +115,26 @@ pub enum Leap {
 
 #[derive(Resource, Default)]
 pub struct Course {
+    /// Where the next jump goes.
     pub to: Option<usize>,
+    /// Where the pilot wants to end up, and how many jumps that takes from here.
+    pub goal: Option<usize>,
+    left: usize,
     pub leap: Leap,
+}
+
+impl Course {
+    /// Finds the next jump on the way to the goal. On arrival there, or if there is no way, the course is done.
+    pub fn plot(&mut self, galaxy: &Galaxy, here: usize, goal: Option<usize>, range: f32) {
+        let path = goal.and_then(|g| galaxy.route(here, g, range)).filter(|p| p.len() > 1);
+        self.to = path.as_ref().map(|p| p[1]);
+        self.goal = goal.filter(|_| path.is_some());
+        self.left = path.map_or(0, |p| p.len() - 1);
+    }
+    /// Jumps left, for the pilot to read.
+    pub fn jumps(&self) -> String {
+        if self.left > 1 { format!("{} jumps", self.left) } else { "1 jump".into() }
+    }
 }
 
 /// What is going on around the player in this system.
@@ -400,6 +420,10 @@ fn launch(
     *hands = Hands { throttle: 0.45, cockpit: hands.cockpit, ..default() };
     *traffic = fresh_traffic(&life.0, &drift, traffic.calm);
     course.leap = Leap::Idle;
+    // A new drive may have made the way shorter.
+    if let Some(goal) = course.goal {
+        course.plot(&drift.0, life.0.system, Some(goal), life.0.range());
+    }
     target.0 = None;
     cues.write(Cue::Launch);
     deeds.write(Deed::Launched);
@@ -764,7 +788,7 @@ fn tend_ships(time: Res<Time>, mut ships: Query<&mut Ship>, new: Query<Entity, (
             ship.shield = (ship.shield + ship.shield_max * 0.10 * dt).min(ship.shield_max);
         }
         ship.heat = (ship.heat - ship.cooling * dt).max(0.0);
-        if ship.jammed && ship.heat < 0.33 {
+        if ship.jammed && ship.heat < COOLED {
             ship.jammed = false;
         }
     }
@@ -1325,7 +1349,8 @@ fn leap(
         }
         Leap::Tunnel(_) => {
             course.leap = Leap::Idle;
-            course.to = None;
+            let goal = course.goal;
+            course.plot(&drift.0, life.0.system, goal, life.0.range());
             *state = fresh_traffic(&life.0, &drift, state.calm);
             let s = &drift.0.systems[life.0.system];
             note(&mut notes, format!("{}. {}, {}.", s.name, s.trade.label(), s.order_label().to_lowercase()));
@@ -1472,7 +1497,37 @@ fn sparks(time: Res<Time>, mut commands: Commands, mut all: Query<(Entity, &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::galaxy::Harbour;
+    use crate::{career::SYSTEMS, galaxy::{BASE_RANGE, HOME, Harbour}};
+
+    #[test]
+    fn a_course_counts_down_to_its_goal() {
+        let galaxy = Galaxy::new(1984, SYSTEMS);
+        let goal = (0..SYSTEMS).find(|to| galaxy.route(HOME, *to, BASE_RANGE).is_some_and(|r| r.len() == 5)).unwrap();
+        let mut course = Course::default();
+        course.plot(&galaxy, HOME, Some(goal), BASE_RANGE);
+        let mut read = vec![];
+        while let Some(next) = course.to {
+            read.push(course.jumps());
+            assert_eq!(course.goal, Some(goal));
+            course.plot(&galaxy, next, course.goal, BASE_RANGE);
+        }
+        assert_eq!(read, ["4 jumps", "3 jumps", "2 jumps", "1 jump"]);
+        assert_eq!((course.to, course.goal), (None, None));
+    }
+
+    #[test]
+    fn a_better_drive_makes_a_course_shorter() {
+        let galaxy = Galaxy::new(1984, SYSTEMS);
+        let goal = (0..SYSTEMS).max_by_key(|to| galaxy.route(HOME, *to, BASE_RANGE).map_or(0, |r| r.len())).unwrap();
+        let mut course = Course::default();
+        course.plot(&galaxy, HOME, Some(goal), BASE_RANGE);
+        let before = course.left;
+        course.plot(&galaxy, HOME, course.goal, BASE_RANGE + 4.0);
+        assert!(course.left < before && galaxy.distance(HOME, course.to.unwrap()) <= BASE_RANGE + 4.0);
+        // Nowhere to go is no course.
+        course.plot(&galaxy, HOME, Some(HOME), BASE_RANGE);
+        assert_eq!((course.to, course.goal, course.left), (None, None, 0));
+    }
 
     /// From every side of the station, the hired pilot has to end up clamped without hitting it.
     #[test]

@@ -15,6 +15,7 @@ mod menu;
 mod pad;
 mod picture;
 mod play;
+mod radar;
 mod scene;
 mod settings;
 mod sky;
@@ -22,6 +23,7 @@ mod solid;
 mod sound;
 mod tutor;
 mod ui;
+mod warn;
 mod work;
 
 use bevy::{asset::AssetPlugin, diagnostic::FrameTimeDiagnosticsPlugin, light::DirectionalLightShadowMap, prelude::*, window::{WindowResizeConstraints, WindowResolution}};

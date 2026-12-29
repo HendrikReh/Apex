@@ -1,10 +1,11 @@
 //! Start screen, HUD, station, chart, dialogs and the end of a career.
 
 use bevy::{
+    asset::RenderAssetUsages,
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     picking::hover::Hovered,
     prelude::*,
-    render::renderer::RenderAdapterInfo,
+    render::{render_resource::{Extent3d, TextureDimension, TextureFormat}, renderer::RenderAdapterInfo},
     text::LetterSpacing,
     ui::{Pressed, UiTransform},
     ui_widgets::{Activate, Button},
@@ -13,11 +14,13 @@ use bevy::{
 
 use crate::{
     about,
+    adrift::Craft,
     career::{Career, Fitting},
     flight::{self, Berth, Motion},
     market::{CAPTIVES, Counter, GOODS, LAWLESS},
     menu,
     pad::Pad,
+    radar::{self, Blip, Scope, Spot},
     play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Target, Traffic},
     duty::{Check, Quarry},
     folk::{Side, VISITORS, enemies},
@@ -26,6 +29,7 @@ use crate::{
     settings::{DISPLAYS, LOUDEST, Level, SWIFTEST, Set, Settings},
     sky::Place,
     tutor::{LESSONS, Tutor},
+    warn::{FAILING, Gauges, Warning, warnings},
 };
 
 /// Blending is linear, so even two per cent of a sunlit hull shows through.
@@ -151,6 +155,8 @@ enum Live {
     Purse,
     Duty,
     Course,
+    /// The next stop on a longer way.
+    Leg,
     Berth,
     TargetName,
     LessonTitle,
@@ -181,6 +187,23 @@ enum Mark {
 }
 #[derive(Component)]
 struct LogLine(usize);
+#[derive(Component)]
+struct WarnLine(usize);
+/// One mark on the radar, and the stalk that ties it to the disc.
+#[derive(Component)]
+struct Dot(usize);
+#[derive(Component)]
+struct Stalk(usize);
+/// How far the radar reaches.
+#[derive(Component)]
+struct Reach;
+
+/// The shapes on the radar, drawn once and tinted later.
+#[derive(Resource)]
+struct Glyphs {
+    blips: [Handle<Image>; Blip::ALL.len()],
+    me: Handle<Image>,
+}
 
 #[derive(Resource, Default)]
 struct Log(Vec<(String, f32)>);
@@ -194,10 +217,11 @@ impl Plugin for UiPlugin {
             .init_resource::<menu::Ring>()
             .add_message::<Do>()
             .add_observer(on_activate)
+            .add_systems(Startup, draw_glyphs)
             .add_systems(Startup, |mut front: ResMut<Front>| front.has_save = !front.off_disk && Career::load(&Career::folder()).is_some())
             .add_systems(OnEnter(Screen::Docked), dock)
             .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
-            .add_systems(Update, (menu::steer, shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, menu::paint, live_text, bars, marks, log, skins).chain());
+            .add_systems(Update, (menu::steer, shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, menu::paint, live_text, bars, alert, marks, scan, log, skins).chain());
     }
 }
 
@@ -318,7 +342,7 @@ fn act(
                 front.sheet = sheet;
                 front.copied = None;
                 if sheet == Sheet::Chart {
-                    front.picked = course.to;
+                    front.picked = course.goal.or(course.to);
                 }
             }
             Do::Close => front.sheet = if matches!(front.sheet, Sheet::About | Sheet::Settings) && *screen.get() == Screen::Flight { Sheet::Pause } else { Sheet::None },
@@ -411,12 +435,10 @@ fn act(
                 }
             }
             Do::Plot => {
-                // The first leg of the shortest way there. Set the next one on arrival.
-                if let Some(path) = front.picked.and_then(|to| drift.0.route(life.0.system, to, life.0.range()))
-                    && path.len() > 1
-                {
-                    course.to = Some(path[1]);
-                    notes.write(Note(format!("Course set for {}.", drift.0.systems[path[1]].name)));
+                // Without a way there the old course stays.
+                if let Some(goal) = front.picked.filter(|to| drift.0.route(life.0.system, *to, life.0.range()).is_some_and(|r| r.len() > 1)) {
+                    course.plot(&drift.0, life.0.system, Some(goal), life.0.range());
+                    notes.write(Note(format!("Course set for {}, {}.", drift.0.systems[goal].name, course.jumps())));
                     front.sheet = Sheet::None;
                 }
             }
@@ -602,6 +624,7 @@ fn redraw(
     graphics: Option<Res<RenderAdapterInfo>>,
     dev: Res<crate::dev::Dev>,
     pad: Res<Pad>,
+    glyphs: Res<Glyphs>,
     mut last: Local<Option<(Screen, Sheet, u32, Option<usize>, bool)>>,
 ) {
     let now = (*screen.get(), front.sheet, front.stamp, tutor.step, pad.here);
@@ -618,7 +641,7 @@ fn redraw(
     commands.spawn((Root, Pickable::IGNORE, Node { width: percent(100), height: percent(100), ..default() })).with_children(|p| {
         match screen.get() {
             Screen::Title => title(p, &front),
-            Screen::Flight => hud(p, tutor.step.is_some()),
+            Screen::Flight => hud(p, tutor.step.is_some(), &glyphs),
             Screen::Docked => station(p, &front, &life.0, &drift, &tutor),
             Screen::Over => ending(p, &front, &life.0, &drift),
         }
@@ -1274,7 +1297,7 @@ fn chart(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Dri
 
 /// In flight the messages stand above the ship, clear of its engines.
 fn notes_column(p: &mut ChildSpawnerCommands, flying: bool) {
-    let (top, bottom) = if flying { (px(104), Val::Auto) } else { (Val::Auto, px(26)) };
+    let (top, bottom) = if flying { (px(114), Val::Auto) } else { (Val::Auto, px(26)) };
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, top, bottom, width: percent(100), align_items: AlignItems::Center, ..col(3.0) })).with_children(|p| {
         for i in 0..3 {
             p.spawn((text("", bold(17.0), PAPER), LogLine(i), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
@@ -1282,7 +1305,7 @@ fn notes_column(p: &mut ChildSpawnerCommands, flying: bool) {
     });
 }
 
-fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
+fn hud(p: &mut ChildSpawnerCommands, lesson: bool, glyphs: &Glyphs) {
     let gauge = |p: &mut ChildSpawnerCommands, label: &str, bar: Bar, tint: Color| {
         p.spawn(row(10.0)).with_children(|p| {
             p.spawn(Node { width: px(62), ..default() }).with_child(text(label, body(14.0), MUTED));
@@ -1299,6 +1322,12 @@ fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
         ..col(8.0)
     };
     p.spawn((Pickable::IGNORE, panel(corner(true)))).with_children(|p| {
+        // The worst stands closest to the bars and stays there while others come and go above it.
+        p.spawn(Node { position_type: PositionType::Absolute, left: px(18), bottom: percent(100), padding: UiRect::bottom(px(10)), flex_direction: FlexDirection::ColumnReverse, row_gap: px(2), ..default() }).with_children(|p| {
+            for i in 0..Warning::MOST {
+                p.spawn((text("", bold(18.0), RED), WarnLine(i), TextLayout::no_wrap(), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+            }
+        });
         gauge(p, "Shield", Bar::Shield, TEAL);
         gauge(p, "Hull", Bar::Hull, PAPER);
         gauge(p, "Heat", Bar::Heat, AMBER);
@@ -1311,6 +1340,7 @@ fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
         gauge(p, "Throttle", Bar::Throttle, AMBER);
         gauge(p, "Fuel", Bar::Fuel, TEAL);
     });
+    disc(p, glyphs);
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(34), top: px(24), align_items: AlignItems::FlexEnd, ..col(8.0) })).with_children(|p| {
         for (line, size, tint) in [(Live::Purse, 16.0, PAPER), (Live::Duty, 15.0, AMBER)] {
             p.spawn((text("", bold(size), tint), line, TextLayout::justify(Justify::Right), TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
@@ -1318,6 +1348,7 @@ fn hud(p: &mut ChildSpawnerCommands, lesson: bool) {
     });
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, top: px(22), width: percent(100), align_items: AlignItems::Center, ..col(4.0) })).with_children(|p| {
         p.spawn((text("", head(28.0), PAPER), Live::Course, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
+        p.spawn((text("", bold(15.0), PAPER), Live::Leg, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
         p.spawn((text("", bold(18.0), AMBER), Live::Berth, TextShadow { offset: Vec2::splat(1.0), color: Color::BLACK }));
     });
     if lesson {
@@ -1392,7 +1423,15 @@ fn live_text(
             Live::Course => match (course.leap, course.to) {
                 (Leap::Charging(t), Some(to)) => format!("Jumping to {} in {:.0}", drift.0.systems[to].name, (4.0 - t).ceil()),
                 (Leap::Tunnel(_), _) => String::new(),
-                (_, Some(to)) => format!("{}, {:.1} ly", drift.0.systems[to].name, drift.0.distance(life.0.system, to)),
+                (_, Some(to)) => {
+                    let goal = course.goal.unwrap_or(to);
+                    let far = if goal == to { format!(", {:.1} ly", drift.0.distance(life.0.system, to)) } else { String::new() };
+                    format!("{}, {}{far}", drift.0.systems[goal].name, course.jumps())
+                }
+                _ => String::new(),
+            },
+            Live::Leg => match (course.leap, course.to) {
+                (Leap::Idle, Some(to)) if course.goal.is_some_and(|g| g != to) => format!("Next stop {}, {:.1} ly", drift.0.systems[to].name, drift.0.distance(life.0.system, to)),
                 _ => String::new(),
             },
             Live::Berth => match (traffic.berth.0, hands.hired) {
@@ -1446,10 +1485,42 @@ fn bars(mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar)>, life: Res<Life
         };
         node.width = percent(v.clamp(0.0, 1.0) * 100.0);
         match bar {
-            Bar::Hull => tint.0 = if v < 0.35 { RED } else { PAPER },
+            Bar::Hull => tint.0 = if v < FAILING { RED } else { PAPER },
             Bar::Heat => tint.0 = if me.is_some_and(|s| s.jammed) { RED } else { AMBER },
             _ => {}
         }
+    }
+}
+
+/// Says in words what the bars only hint at.
+fn alert(life: Res<Life>, drift: Res<Drift>, course: Res<Course>, player: Query<&Ship, With<Player>>, mut lines: Query<(&mut Text, &mut TextColor, &WarnLine)>) {
+    if lines.is_empty() {
+        return;
+    }
+    let now = player.single().map_or(vec![], |s| {
+        warnings(&Gauges {
+            hull: s.hull / s.hull_max,
+            shield: s.shield / s.shield_max,
+            rest: s.rest,
+            heat: s.heat,
+            jammed: s.jammed,
+            cooling: s.cooling,
+            fuel: life.0.fuel,
+            tank: life.0.range(),
+            leg: course.to.map(|to| drift.0.distance(life.0.system, to)),
+        })
+    });
+    for (mut text, mut tint, line) in &mut lines {
+        let what = now.get(line.0);
+        let words = what.map_or(String::new(), |w| w.text());
+        if text.0 != words {
+            text.0 = words;
+        }
+        tint.set_if_neq(TextColor(match what {
+            Some(Warning::ShieldCharging) => TEAL,
+            Some(Warning::LowFuel) => AMBER,
+            _ => RED,
+        }));
     }
 }
 
@@ -1483,7 +1554,7 @@ fn marks(
     let hostile = |s: &Side| enemies(*s, Side::Player, quarrel);
     let mut foes: Vec<_> = ships.iter().filter(|(_, _, _, s)| hostile(s)).map(|(_, t, ..)| t.translation).collect();
     foes.sort_by(|a, b| a.distance(me.translation).total_cmp(&b.distance(me.translation)));
-    let crates: Vec<Vec3> = pods.iter().map(|t| t.translation).filter(|t| t.distance(me.translation) < 2500.0).take(8).collect();
+    let crates: Vec<Vec3> = pods.iter().map(|t| t.translation).filter(|t| t.distance(me.translation) < radar::CRATES).take(8).collect();
     let chosen = target.0.and_then(|t| ships.get(t).ok());
 
     for (mark, mut node, mut seen, mut turn, mut border) in &mut marks {
@@ -1519,6 +1590,117 @@ fn marks(
                 seen.set_if_neq(Visibility::Hidden);
             }
         }
+    }
+}
+
+/// Half the width of the radar, and how many things it can show at once.
+const DISC: f32 = 124.0;
+const DOTS: usize = 28;
+/// A shape has this much room, whatever its size.
+const GLYPH: f32 = 16.0;
+
+fn draw_glyphs(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
+    // Two pixels per unit, which is what sharp displays have.
+    let n = GLYPH as u32 * 2;
+    let mut draw = |outside: &dyn Fn(Vec2) -> f32| {
+        let cover = |i: u32| (0.5 - outside((Vec2::new((i % n) as f32, (i / n) as f32) + 0.5) / 2.0 - GLYPH / 2.0) * 2.0).clamp(0.0, 1.0);
+        let data = (0..n * n).flat_map(|i| [255, 255, 255, (cover(i) * 255.0) as u8]).collect();
+        images.add(Image::new(Extent3d { width: n, height: n, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD))
+    };
+    let blips = Blip::ALL.map(|b| draw(&move |p| b.edge(p / (b.size() / 2.0)) * b.size() / 2.0));
+    // A dart, so that nobody takes it for a foe.
+    let me = draw(&|p| (p.x.abs() * 0.92 - (p.y + 6.5) * 0.38).max((p.y - 5.5 + p.x.abs() * -0.75 + 2.5) * 0.8));
+    commands.insert_resource(Glyphs { blips, me });
+}
+
+/// The radar without anything on it: a disc seen from behind and above, with the player's ship in the middle.
+fn disc(p: &mut ChildSpawnerCommands, glyphs: &Glyphs) {
+    let high = DISC * radar::TILT.hypot(radar::RISE);
+    let at = |x: f32, y: f32, w: f32, h: f32| Node { position_type: PositionType::Absolute, left: px(x), top: px(y), width: px(w), height: px(h), ..default() };
+    let ring = |r: f32| (Node { border: UiRect::all(px(1)), border_radius: BorderRadius::MAX, ..at(DISC - r, high - r, r * 2.0, r * 2.0) }, UiTransform { scale: Vec2::new(1.0, radar::TILT), ..default() });
+    p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, bottom: px(14), width: percent(100), justify_content: JustifyContent::Center, ..default() })).with_children(|p| {
+        p.spawn(Node { width: px(DISC * 2.0), height: px(high * 2.0), ..default() }).with_children(|p| {
+            p.spawn((ring(DISC), BackgroundColor(INK.with_alpha(0.94)), BorderColor::all(PAPER.with_alpha(0.34))));
+            // Half the range.
+            p.spawn((ring(DISC * radar::stretch(0.5)), BorderColor::all(PAPER.with_alpha(0.16))));
+            // Straight ahead.
+            p.spawn((at(DISC - 0.5, high - DISC * radar::TILT, 1.0, DISC * radar::TILT), BackgroundColor(PAPER.with_alpha(0.16))));
+            p.spawn((at(DISC * 2.0 - 30.0, high * 2.0 - 22.0, 60.0, 16.0), Reach, text("", body(12.0), MUTED)));
+            for i in 0..DOTS {
+                p.spawn((Stalk(i), Visibility::Hidden, UiTransform::default(), at(DISC - 0.75, high - 0.5, 1.5, 1.0), BackgroundColor(PAPER)));
+            }
+            let middle = at(DISC - GLYPH / 2.0, high - GLYPH / 2.0, GLYPH, GLYPH);
+            // The first one matters most, so it goes on top. Only the player's own ship is never covered.
+            for i in (0..DOTS).rev() {
+                p.spawn((Dot(i), Visibility::Hidden, UiTransform::default(), middle.clone(), ImageNode::default()));
+            }
+            p.spawn((middle, ImageNode { color: PAPER, image: glyphs.me.clone(), ..default() }));
+        });
+    });
+}
+
+/// Puts everything around the ship on the radar.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn scan(
+    time: Res<Time>,
+    traffic: Res<Traffic>,
+    course: Res<Course>,
+    glyphs: Res<Glyphs>,
+    player: Query<&Transform, With<Player>>,
+    ships: Query<(&Transform, &Side), With<Ship>>,
+    pods: Query<&Transform, With<Pod>>,
+    crafts: Query<(&Transform, &Craft)>,
+    mut scope: Local<Scope>,
+    mut dots: Query<(&Dot, &mut UiTransform, &mut ImageNode, &mut Visibility)>,
+    mut stalks: Query<(&Stalk, &mut UiTransform, &mut BackgroundColor, &mut Visibility), Without<Dot>>,
+    mut reach: Query<&mut Text, With<Reach>>,
+) {
+    let (Ok(me), Ok(mut reach)) = (player.single(), reach.single_mut()) else { return };
+    let far = |at: &Transform| at.translation.distance(me.translation);
+    let quarrel = traffic.quarrel();
+    let mut around: Vec<(Blip, Vec3, f32)> = ships.iter().filter_map(|(t, side)| Some((Blip::ship(*side, quarrel, far(t))?, t.translation, far(t)))).collect();
+    around.extend(pods.iter().filter(|t| far(t) < radar::CRATES).map(|t| (Blip::Crate, t.translation, far(t))));
+    around.extend(crafts.iter().filter_map(|(t, craft)| Some((Blip::craft(*craft)?, t.translation, far(t)))));
+    around.push((Blip::Station, STATION, STATION.distance(me.translation)));
+    // Between two systems there is nothing around.
+    if matches!(course.leap, Leap::Tunnel(_)) {
+        around.clear();
+    }
+    around.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+    scope.watch(around.first().filter(|a| a.0 == Blip::Foe).map(|a| a.2), time.delta_secs());
+    let shown: Vec<(Blip, Spot)> = around.into_iter().filter_map(|(blip, at, _)| Some((blip, radar::spot(blip, me, at, scope.range)?))).take(DOTS).collect();
+
+    let tint = |blip: Blip, spot: &Spot| {
+        let colour = match blip {
+            Blip::Foe => RED,
+            Blip::Station | Blip::Friend => TEAL,
+            Blip::Stranger => PAPER,
+            Blip::Crate => AMBER,
+            Blip::Relic => MUTED,
+        };
+        colour.with_alpha(if spot.beyond { 0.55 } else { 1.0 })
+    };
+    let to = |v: Vec2| Val2::px(v.x * DISC, v.y * DISC);
+    for (dot, mut place, mut image, mut seen) in &mut dots {
+        seen.set_if_neq(if dot.0 < shown.len() { Visibility::Inherited } else { Visibility::Hidden });
+        let Some((blip, spot)) = shown.get(dot.0) else { continue };
+        place.translation = to(spot.head);
+        let shape = &glyphs.blips[*blip as usize];
+        if image.image != *shape {
+            image.image = shape.clone();
+        }
+        image.color = tint(*blip, spot);
+    }
+    for (stalk, mut place, mut colour, mut seen) in &mut stalks {
+        seen.set_if_neq(if stalk.0 < shown.len() { Visibility::Inherited } else { Visibility::Hidden });
+        let Some((blip, spot)) = shown.get(stalk.0) else { continue };
+        place.translation = to((spot.foot + spot.head) / 2.0);
+        place.scale.y = (spot.foot.y - spot.head.y).abs() * DISC;
+        colour.0 = tint(*blip, spot).with_alpha(if spot.beyond { 0.4 } else { 0.75 });
+    }
+    let now = format!("{} m", credits(scope.goal() as i64));
+    if reach.0 != now {
+        reach.0 = now;
     }
 }
 

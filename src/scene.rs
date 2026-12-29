@@ -286,6 +286,7 @@ pub fn furnish(commands: &mut Commands, system: &System, models: &Models, to_sun
         let craft = relic.craft;
         commands.spawn((
             Local,
+            craft,
             Rock { radius: craft.radius() * craft.scale(), spin: relic.spin },
             Plated(if craft.wreck() { 2.6 } else { 1.7 }),
             WorldAssetRoot(models.crafts[&craft].clone()),

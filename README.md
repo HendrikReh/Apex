@@ -64,6 +64,23 @@ career you start there is yours to keep.
 | Tab | Next page in a menu; on the chart the whole Drift |
 | Cmd and comma | Settings |
 
+The radar at the bottom shows what is around you, with your ship in the middle and its nose up. A stalk shows how far above
+or below you something is.
+
+| On the radar | Is |
+| --- | --- |
+| Red triangle | Somebody who shoots at you |
+| Teal diamond, teal dot | The station, a peaceful ship |
+| Amber box | A crate |
+| Grey dot | A satellite or a wreck |
+| White ring | A contact that answers no hail |
+
+It reaches 5,000 metres, and 1,500 while somebody is after you. It has no names, T gives you those, and it leaves out rocks.
+
+Above the bars the ship says what is wrong: lances too hot, with the seconds until they fire again, shield down or charging,
+hull failing, low on fuel. A course may take several jumps. The game keeps the goal, shows how many are left and sets the next
+stop when you arrive.
+
 A PS5 controller can fly the ship. The chart, the station and the menus stay on the keyboard, so keep it within reach.
 
 | Controller | Does |
@@ -99,6 +116,7 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `src/flight.rs`, `src/play.rs` | How ships move, aim and think; combat, docking and jumps |
 | `src/tutor.rs` | The ten lessons |
 | `src/solid.rs` | What a ship can bump into at a station |
+| `src/radar.rs`, `src/warn.rs` | What the radar shows, where, and how far it reaches; what is wrong with the ship, in words |
 | `src/adrift.rs` | Where rocks, satellites and wrecks lie, and what is left in a wreck |
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |

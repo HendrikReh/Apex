@@ -78,7 +78,7 @@ impl Lump {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Craft {
     Relay,
     Eye,

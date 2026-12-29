@@ -4,6 +4,8 @@
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
 //!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
+//!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
+//!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would),
 //!                          ui-pad (the same with a made-up controller, and the menus on the keyboard)
 //!   APEX_SYSTEM=12         which system to look at it in
@@ -32,7 +34,7 @@ use bevy::{
 use crate::{
     adrift::{Craft, Grain},
     flight::{self, Mind, Motion, Stick},
-    play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Sparks, Target, Traffic, spawn_ship},
+    play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Ship, Sparks, Target, Traffic, spawn_ship},
     duty::Check,
     folk::Side,
     galaxy::Harbour,
@@ -255,7 +257,7 @@ pub fn walk(
     mut commands: Commands,
     player: Query<(&Transform, &Motion), With<Player>>,
     ships: Query<(Entity, &Transform, &Motion, &Side)>,
-    (drift, mut course, mut deeds, mut said, crates): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>, MessageReader<Note>, Query<&Transform, With<Pod>>),
+    (drift, mut course, mut deeds, mut said, crates, mut hulls): (Res<crate::scene::Drift>, ResMut<Course>, MessageReader<Deed>, MessageReader<Note>, Query<&Transform, With<Pod>>, Query<&mut Ship, With<Player>>),
 ) {
     let Some(view) = dev.view.clone().filter(|v| v.starts_with("ui-")) else { return };
     let now = time.elapsed_secs();
@@ -300,7 +302,7 @@ pub fn walk(
                 front.retired = view == "ui-retired";
                 next.set(Screen::Over);
             }
-            ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit", 1) => { out.write(Do::Launch); }
+            ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn", 1) => { out.write(Do::Launch); }
             // Everyone at once, by the real way in. APEX_SYSTEM is the kind of visitor: 0, 1 or 2.
             ("ui-come", 1) => {
                 life.0.price = 900;
@@ -379,6 +381,45 @@ pub fn walk(
                 out.write(Do::Launch);
             }
             ("ui-cockpit", 2) => hands.cockpit = true,
+            ("ui-radar", 2) => traffic.calm = true,
+            // Nobody here has a mind, so they all stay where they are put: right, up and ahead of the ship.
+            ("ui-radar", 3 | 23) => {
+                let Ok((me, _)) = player.single() else { return };
+                let quiet = [(Side::Hauler, [-1900.0, 700.0, 2600.0]), (Side::Warden, [1500.0, -600.0, 900.0]), (Side::Reeds, [-2600.0, -500.0, -900.0]), (Side::Smuggler, [450.0, 0.0, 200.0]), (Side::Smuggler, [2600.0, 0.0, 2600.0])];
+                let raid = [(Side::Raider, [-500.0, 420.0, 900.0]), (Side::Raider, [800.0, -380.0, -500.0]), (Side::Raider, [-300.0, 60.0, -1000.0]), (Side::Raider, [2600.0, 300.0, 700.0])];
+                for (side, [right, up, ahead]) in if step == 3 { quiet.to_vec() } else { raid.to_vec() } {
+                    let at = me.translation + me.right() * right + me.up() * up + me.forward() * ahead;
+                    spawn_ship(&mut commands, &models, &fx, side, Transform::from_translation(at), Vec3::ZERO, None, 0.0);
+                }
+                for (i, x) in [-420.0, 380.0].into_iter().enumerate().filter(|_| step == 3) {
+                    commands.spawn((Pod(i), Motion::default(), Transform::from_translation(me.translation + me.right() * x + me.forward() * 700.0)));
+                }
+            }
+            ("ui-warn", 2) => traffic.calm = true,
+            // Lances at 3.6 s, shield at 7.6 s, hull at 13.6 s, fuel at 15.6 s and everything at 17.6 s.
+            ("ui-warn", 7 | 17 | 32 | 37 | 42) => {
+                let Ok(mut ship) = hulls.single_mut() else { return };
+                if matches!(step, 7 | 42) {
+                    (ship.heat, ship.jammed) = (1.0, true);
+                }
+                if matches!(step, 17 | 42) {
+                    (ship.shield, ship.rest) = (0.0, 4.0);
+                }
+                if step == 32 {
+                    ship.hull = 22.0;
+                }
+                if step == 37 {
+                    life.0.fuel = 0.9;
+                }
+            }
+            // The nearest system that takes three jumps, by way of the chart.
+            ("ui-course", 1) => {
+                let to = (0..drift.0.systems.len()).find(|to| drift.0.route(life.0.system, *to, life.0.range()).is_some_and(|r| r.len() == 4));
+                out.write(Do::Open(Sheet::Chart));
+                out.write(Do::Pick(to.expect("there is one")));
+            }
+            ("ui-course", 3) => { out.write(Do::Plot); }
+            ("ui-course", 4) => { out.write(Do::Launch); }
             ("ui-pause", 4) => { out.write(Do::Open(Sheet::Pause)); }
             ("ui-fight", 3) => {
                 let Ok((me, _)) = player.single() else { return };
@@ -389,6 +430,21 @@ pub fn walk(
                 }
             }
             _ => {}
+        }
+    }
+    if view == "ui-radar" {
+        hands.auto = Some(Stick::default());
+        hands.throttle = 0.0;
+    }
+    // Jumps on as soon as the way is clear. Where the fuel does not reach, it waits a while and then gets some for nothing.
+    if view == "ui-course" && let Ok((me, _)) = player.single() {
+        hands.auto = Some(if traffic.stopped() { Stick::default() } else { Stick { throttle: 1.0, boost: life.0.record.jumps == 0, ..default() } });
+        if let (Leap::Idle, Some(to)) = (course.leap, course.to) && me.translation.length() > 750.0 && traffic.clock > 5.0 {
+            if life.0.can_jump(&drift.0, to).is_ok() {
+                course.leap = Leap::Charging(0.0);
+            } else if traffic.clock > 9.0 {
+                life.0.fuel = life.0.range();
+            }
         }
     }
     if view == "ui-tour" {

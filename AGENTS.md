@@ -74,8 +74,8 @@ Rebuild models or sounds, all of them or only the ones named:
 
 ## How the code is built
 
-- **Rules apart from the engine.** `galaxy.rs`, `market.rs`, `career.rs`, `work.rs`, `folk.rs`, `flight.rs`, `solid.rs` and
-  `adrift.rs` are plain functions over plain data, with their tests in the same file. `play.rs` and `duty.rs` act them out in flight, `ui.rs`
+- **Rules apart from the engine.** `galaxy.rs`, `market.rs`, `career.rs`, `work.rs`, `folk.rs`, `flight.rs`, `solid.rs`,
+  `radar.rs`, `warn.rs` and `adrift.rs` are plain functions over plain data, with their tests in the same file. `play.rs` and `duty.rs` act them out in flight, `ui.rs`
   shows them. Put a new rule where a test can reach it without starting the game.
 - **One picture inside another.** The 3D scene is drawn to an image of its own size, and a second camera shows it under the
   interface (`src/picture.rs`). A governor shrinks that image to hold 60 frames per second.
