@@ -82,13 +82,16 @@ PYTHON_WITH_KOKORO tools/make_voice.py MODEL_FOLDER twins hull_failing
 ## How the code is built
 
 - **Rules apart from the engine.** `galaxy.rs`, `market.rs`, `career.rs`, `work.rs`, `folk.rs`, `flight.rs`, `solid.rs`,
-  `radar.rs`, `warn.rs` and `adrift.rs` are plain functions over plain data, with their tests in the same file. `play.rs` and `duty.rs` act them out in flight, `ui.rs`
+  `radar.rs`, `warn.rs`, `voice.rs` and `adrift.rs` are plain functions over plain data, with their tests in the same file. `play.rs` and `duty.rs` act them out in flight, `ui.rs`
   shows them. Put a new rule where a test can reach it without starting the game.
 - **One picture inside another.** The 3D scene is drawn to an image of its own size, and a second camera shows it under the
   interface (`src/picture.rs`). A governor shrinks that image to hold 60 frames per second.
 - **Controller and keyboard.** The PS5 controller only flies. Its buttons press the keys that do the same (`KEYS` in
   `src/pad.rs`), so a rule only has to know the key. Everything else must work with arrow keys and Return, which move by the
   place of the buttons on the screen (`src/menu.rs`). A hint that names a flying key needs the controller's button too.
+- **The ship's computer.** A line belongs to the moment that also writes the note: `cues.write(Cue::Say(Line::…))`. States
+  such as a hot lance are noticed by `voice::Watch`. A new line needs its words in `tools/make_voice.py`, a recording in both
+  voices and a row in `voice::LINES`, and never replaces the text on the screen.
 - **Directions.** The nose of a ship is +Y in Blender and −Z in Bevy. Blender's Z is Bevy's Y.
 - **Material names matter.** `scene::plate_hulls` puts worn plating on ships and stations, except on parts whose material
   starts with `glow`, `alien`, `leaf`, `cloth` or `foil`, or is `glass`, `soil`, `canvas` or `oak`. `rock`, `ore` and `ice` get

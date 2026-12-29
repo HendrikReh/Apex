@@ -8,5 +8,5 @@ for v in "$@"; do
   sys=${v#*:}; [ "$sys" = "$v" ] && sys=
   echo "== $v"
   env APEX_VIEW="${v%%:*}" ${sys:+APEX_SYSTEM="$sys"} APEX_SHOTS="$at" perl -e 'alarm 90; exec @ARGV' "$bin" 2>&1 |
-    sed 's/\x1b\[[0-9;]*m//g' | grep -E 'ERROR|WARN|error|panicked|note at|-->|^ *[0-9]+ \||\^\^|ms per frame' | awk '!seen[$0]++' | cut -c1-260 | head -30
+    sed 's/\x1b\[[0-9;]*m//g' | grep -E 'ERROR|WARN|error|panicked|note at| say: |-->|^ *[0-9]+ \||\^\^|ms per frame' | awk '!seen[$0]++' | cut -c1-260 | head -30
 done

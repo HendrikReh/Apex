@@ -23,6 +23,7 @@ mod solid;
 mod sound;
 mod tutor;
 mod ui;
+mod voice;
 mod warn;
 mod work;
 

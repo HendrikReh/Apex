@@ -8,17 +8,22 @@ use bevy::{
 };
 
 use crate::{
-    flight::{Mind, Stick},
+    flight::{Berth, Mind, Motion, Stick},
     folk::{Side, enemies},
-    play::{Course, Cue, Leap, Player, Screen, Traffic},
-    scene::MainCamera,
-    settings::Settings,
+    play::{Course, Cue, Hands, Leap, Life, Player, Screen, Ship, Traffic, gauges},
+    scene::{Drift, MainCamera},
+    settings::{Settings, Speaker},
+    voice::{Computer, LINES, Line, Watch},
+    warn::warnings,
 };
 
 const EFFECTS: [&str; 17] =
     ["fire", "hit", "shield", "boom", "hurt", "scoop", "charge", "leap", "arrive", "clamp", "launch", "deny", "coin", "click", "alarm", "engine", "station"];
 /// More than this at once is mud, not a battle.
 const VOICES: usize = 28;
+const VOICES_OF_THE_SHIP: [(Speaker, &str); 2] = [(Speaker::Twins, "twins"), (Speaker::Many, "many")];
+/// What is left of the music while the computer speaks.
+const BACK: f32 = 0.45;
 
 /// Test runs go through all the motions without making a noise.
 #[derive(Resource)]
@@ -28,6 +33,7 @@ struct Quiet(bool);
 struct Bank {
     effects: HashMap<&'static str, Handle<AudioSource>>,
     tunes: HashMap<Piece, Handle<AudioSource>>,
+    lines: HashMap<(Speaker, Line), Handle<AudioSource>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -42,6 +48,24 @@ enum Piece {
 struct Voice;
 #[derive(Component)]
 struct Tune(Piece, f32);
+/// A line of the ship's computer.
+#[derive(Component)]
+struct Spoken {
+    /// Asked for in the settings, so it is heard although the clock stands still.
+    sample: bool,
+    /// Runs out when something else is more important. A line that just stops would click.
+    fade: Option<f32>,
+    /// A menu stopped the clock in the middle of it.
+    held: bool,
+    age: f32,
+}
+
+impl Spoken {
+    /// The recordings last five seconds at most. Without a loudspeaker they would never end.
+    fn sounds(&self) -> bool {
+        self.fade.is_none() && self.age < 8.0
+    }
+}
 #[derive(Component)]
 enum Bed {
     Engine,
@@ -51,7 +75,7 @@ enum Bed {
 pub struct SoundPlugin;
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load).add_systems(PostStartup, listen).add_systems(Update, (cues, beds, music));
+        app.init_resource::<Computer>().add_systems(Startup, load).add_systems(PostStartup, listen).add_systems(Update, (cues, beds, (notice, speak, music).chain()));
     }
 }
 
@@ -62,7 +86,11 @@ fn load(mut commands: Commands, server: Res<AssetServer>, dev: Res<crate::dev::D
         commands.spawn((bed, AudioPlayer(effects[name].clone()), PlaybackSettings { mode: PlaybackMode::Loop, volume: Volume::SILENT, ..default() }));
     }
     let tunes = [(Piece::Title, "music_title"), (Piece::Drift, "music_drift"), (Piece::Berth, "music_berth"), (Piece::Fight, "music_fight")];
-    commands.insert_resource(Bank { effects, tunes: tunes.into_iter().map(|(p, n)| (p, file(n))).collect() });
+    let mut lines = HashMap::default();
+    for (who, folder) in VOICES_OF_THE_SHIP {
+        lines.extend(LINES.iter().map(|(line, ..)| ((who, *line), file(&format!("voice/{folder}/{}", line.file())))));
+    }
+    commands.insert_resource(Bank { effects, tunes: tunes.into_iter().map(|(p, n)| (p, file(n))).collect(), lines });
     commands.insert_resource(Quiet(dev.active()));
 }
 
@@ -72,8 +100,8 @@ fn listen(mut commands: Commands, camera: Single<Entity, With<MainCamera>>) {
 }
 
 /// File, loudness, where it is, and how many metres away it is still at full volume.
-fn recipe(cue: &Cue) -> (&'static str, f32, Option<(Vec3, f32)>) {
-    match *cue {
+fn recipe(cue: &Cue) -> Option<(&'static str, f32, Option<(Vec3, f32)>)> {
+    Some(match *cue {
         Cue::Fire(at) => ("fire", 0.34, Some((at, 70.0))),
         Cue::Hit(at) => ("hit", 0.50, Some((at, 130.0))),
         Cue::ShieldHit(at) => ("shield", 0.45, Some((at, 130.0))),
@@ -89,14 +117,15 @@ fn recipe(cue: &Cue) -> (&'static str, f32, Option<(Vec3, f32)>) {
         Cue::Coin => ("coin", 0.45, None),
         Cue::Click => ("click", 0.45, None),
         Cue::Alarm => ("alarm", 0.38, None),
-    }
+        Cue::Say(_) => return None,
+    })
 }
 
 fn cues(mut heard: MessageReader<Cue>, bank: Res<Bank>, mix: Res<Settings>, quiet: Res<Quiet>, playing: Query<(), With<Voice>>, mut commands: Commands, mut turn: Local<u32>) {
     let mut room = VOICES.saturating_sub(playing.iter().len());
     let mut last: Option<&str> = None;
     for cue in heard.read() {
-        let (name, gain, place) = recipe(cue);
+        let Some((name, gain, place)) = recipe(cue) else { continue };
         // Buying five crates is one sound, not five on top of each other.
         if mix.effects_volume == 0 || room == 0 || (place.is_none() && last == Some(name)) {
             continue;
@@ -152,6 +181,100 @@ fn beds(
     }
 }
 
+/// Collects what the computer could say.
+#[allow(clippy::too_many_arguments)]
+fn notice(
+    time: Res<Time<Virtual>>,
+    screen: Res<State<Screen>>,
+    (life, drift, course, traffic, hands): (Res<Life>, Res<Drift>, Res<Course>, Res<Traffic>, Res<Hands>),
+    player: Query<(&Transform, &Motion, &Ship), With<Player>>,
+    ships: Query<(&Transform, &Side), With<Mind>>,
+    mut heard: MessageReader<Cue>,
+    mut computer: ResMut<Computer>,
+    mut watch: Local<Watch>,
+) {
+    if matches!(screen.get(), Screen::Title | Screen::Over) {
+        computer.hush();
+        heard.clear();
+    }
+    for cue in heard.read() {
+        if let Cue::Say(line) = cue {
+            computer.ask(*line);
+        }
+    }
+    let Ok((me, motion, ship)) = player.single() else {
+        *watch = Watch::default();
+        return;
+    };
+    if matches!(course.leap, Leap::Tunnel(_)) {
+        watch.flee();
+    }
+    if time.is_paused() || ship.hull <= 0.0 {
+        return;
+    }
+    let quarrel = traffic.quarrel();
+    let foe = ships.iter().filter(|(_, s)| enemies(**s, Side::Player, quarrel)).map(|(t, _)| t.translation.distance(me.translation)).min_by(f32::total_cmp);
+    // The display helps those who wait in the lane as well. Out loud it is only worth a word to those on their way in.
+    let lane = if motion.velocity.z > 5.0 { traffic.lane(hands.hired, motion.velocity) } else { Berth::Away };
+    for line in watch.look(&warnings(&gauges(ship, &life.0, &drift.0, &course)), lane, foe, time.delta_secs()) {
+        computer.ask(line);
+    }
+}
+
+/// Plays one line at a time, in the middle of the head: the voice is part of the ship.
+#[allow(clippy::too_many_arguments)]
+fn speak(
+    real: Res<Time<Real>>,
+    time: Res<Time<Virtual>>,
+    mix: Res<Settings>,
+    quiet: Res<Quiet>,
+    bank: Res<Bank>,
+    screen: Res<State<Screen>>,
+    mut computer: ResMut<Computer>,
+    mut spoken: Query<(Entity, &mut Spoken, Option<&mut AudioSink>)>,
+    mut commands: Commands,
+    mut chosen: Local<Option<(Speaker, u8)>>,
+) {
+    let paused = time.is_paused();
+    let gain = if quiet.0 { 0.0 } else { 0.95 * mix.speaker_gain() };
+    // Whoever picks a voice or its volume wants to hear it.
+    let choice = (mix.speaker, mix.speaker_volume);
+    let sample = chosen.replace(choice).is_some_and(|before| before != choice) && mix.speaker != Speaker::Off;
+    let nobody = mix.speaker == Speaker::Off || matches!(screen.get(), Screen::Title | Screen::Over);
+    let busy = spoken.iter().any(|(_, s, _)| s.sounds());
+    let next = if sample {
+        Some(Line::Hello)
+    } else if paused {
+        None
+    } else {
+        computer.next(time.delta_secs(), busy).filter(|_| !nobody)
+    };
+    for (e, mut line, sink) in &mut spoken {
+        line.held = paused && !line.sample;
+        if !line.held {
+            line.age += real.delta_secs();
+        }
+        if line.fade.is_none() && (next.is_some() || mix.speaker == Speaker::Off || nobody && !line.sample) {
+            line.fade = Some(1.0);
+        }
+        if let Some(left) = &mut line.fade {
+            *left -= real.delta_secs() / 0.08;
+            if *left <= 0.0 {
+                commands.entity(e).despawn();
+                continue;
+            }
+        }
+        if let Some(mut sink) = sink {
+            sink.set_volume(Volume::Linear(gain * line.fade.unwrap_or(1.0)));
+            if line.held { sink.pause() } else { sink.play() }
+        }
+    }
+    if let Some(line) = next {
+        info!("{} say: {}", mix.speaker.name(), line.file());
+        commands.spawn((Spoken { sample, fade: None, held: false, age: 0.0 }, AudioPlayer(bank.lines[&(mix.speaker, line)].clone()), PlaybackSettings { volume: Volume::Linear(gain), ..PlaybackSettings::DESPAWN }));
+    }
+}
+
 /// One piece fades out while the next fades in.
 #[allow(clippy::too_many_arguments)]
 fn music(
@@ -165,10 +288,15 @@ fn music(
     // A practice drone has no mind, and is no danger.
     ships: Query<(&Transform, &Side), With<Mind>>,
     mut tunes: Query<(Entity, &mut Tune, Option<&mut AudioSink>)>,
+    spoken: Query<&Spoken>,
     mut commands: Commands,
-    mut danger: Local<f32>,
+    (mut danger, mut aside): (Local<f32>, Local<f32>),
 ) {
     let dt = time.delta_secs().min(0.1);
+    // Steps back at once and returns slowly.
+    let talk = spoken.iter().any(|s| s.sounds() && !s.held);
+    *aside = (*aside + if talk { 6.0 } else { -1.5 } * dt).clamp(0.0, 1.0);
+    let level = 1.0 - (1.0 - BACK) * *aside;
     *danger -= dt;
     if let Ok(me) = player.single() {
         let quarrel = traffic.as_ref().map(|t| t.quarrel()).unwrap_or_default();
@@ -194,7 +322,7 @@ fn music(
         if !on && tune.1 == 0.0 {
             commands.entity(e).despawn();
         } else if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(if quiet.0 { 0.0 } else { (tune.1 * std::f32::consts::FRAC_PI_2).sin() * 0.50 * mix.music_gain() }));
+            sink.set_volume(Volume::Linear(if quiet.0 { 0.0 } else { (tune.1 * std::f32::consts::FRAC_PI_2).sin() * 0.50 * level * mix.music_gain() }));
         }
     }
     if !found && mix.music_volume > 0 {
@@ -217,8 +345,44 @@ mod tests {
             assert!(audio(name).is_file(), "{name}.ogg is missing, run tools/build_audio.py");
         }
         for cue in [Cue::Fire(Vec3::ZERO), Cue::Hit(Vec3::ZERO), Cue::ShieldHit(Vec3::ZERO), Cue::Boom(Vec3::ZERO), Cue::Hurt, Cue::Scoop, Cue::Charge, Cue::Leap, Cue::Arrive, Cue::Clamp, Cue::Launch, Cue::Deny, Cue::Coin, Cue::Click, Cue::Alarm] {
-            assert!(EFFECTS.contains(&recipe(&cue).0));
+            assert!(EFFECTS.contains(&recipe(&cue).unwrap().0));
         }
+    }
+
+    /// The lines that are being spoken: sample or not, held or not, on their way out or not.
+    fn talk(app: &mut App) -> Vec<(bool, bool, bool)> {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        app.update();
+        app.world_mut().query::<&Spoken>().iter(app.world()).map(|s| (s.sample, s.held, s.fade.is_some())).collect()
+    }
+
+    #[test]
+    fn the_computer_is_silent_in_menus_and_when_switched_off() {
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, bevy::state::app::StatesPlugin)).init_state::<Screen>().init_resource::<Computer>().init_resource::<Settings>().insert_resource(Quiet(true));
+        let lines = VOICES_OF_THE_SHIP.into_iter().flat_map(|(who, _)| LINES.iter().map(move |(line, ..)| ((who, *line), Handle::default()))).collect();
+        app.insert_resource(Bank { effects: default(), tunes: default(), lines }).add_systems(Update, speak);
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Flight);
+        assert_eq!(talk(&mut app), []);
+        app.world_mut().resource_mut::<Computer>().ask(Line::Launch);
+        assert_eq!(talk(&mut app), [(false, false, false)]);
+        // A menu holds the line where it is, and even bad news has to wait.
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.world_mut().resource_mut::<Computer>().ask(Line::ShieldDown);
+        assert_eq!(talk(&mut app), [(false, true, false)]);
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        talk(&mut app);
+        assert!(talk(&mut app).contains(&(false, false, false)));
+        // Only a voice that has just been picked is heard in there.
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.world_mut().resource_mut::<Settings>().speaker = Speaker::Many;
+        talk(&mut app);
+        assert!(talk(&mut app).contains(&(true, false, false)));
+        app.world_mut().resource_mut::<Settings>().speaker = Speaker::Off;
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        (0..8).for_each(|_| { talk(&mut app); });
+        app.world_mut().resource_mut::<Computer>().ask(Line::Raider);
+        assert_eq!([talk(&mut app), talk(&mut app)].concat(), []);
     }
 
     /// The script knows the lines. Both voices have to say all of them, and nothing that was dropped.
@@ -228,8 +392,10 @@ mod tests {
         let list = script.split_once("\nLINES = {\n").unwrap().1.split_once("\n}\n").unwrap().0;
         let mut lines: Vec<_> = list.lines().map(|l| l.trim().trim_start_matches('"').split_once("\": (").unwrap().0.to_string()).collect();
         lines.sort();
-        assert!(lines.len() > 20);
-        for voice in ["twins", "many"] {
+        let mut asked: Vec<_> = LINES.iter().map(|(line, ..)| line.file()).collect();
+        asked.sort();
+        assert_eq!(asked, lines, "the game and the script do not have the same lines");
+        for (_, voice) in VOICES_OF_THE_SHIP {
             let folder = audio(voice).with_file_name("voice").join(voice);
             let mut said: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "ogg")).collect();
             for file in &said {

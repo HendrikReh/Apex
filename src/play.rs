@@ -17,7 +17,8 @@ use crate::{
     settings::Settings,
     solid,
     sky::Local as InSystem,
-    warn::COOLED,
+    voice::Line,
+    warn::{COOLED, Gauges},
 };
 
 pub const SHOT_SPEED: f32 = 900.0;
@@ -198,6 +199,10 @@ impl Traffic {
     pub fn stopped(&self) -> bool {
         matches!(self.check, Check::Hailed { .. } | Check::Aboard { .. })
     }
+    /// What to tell the pilot about the approach. Nothing on the way out, and nothing while somebody else flies or worse is going on.
+    pub fn lane(&self, hired: bool, velocity: Vec3) -> Berth {
+        if hired || self.wanted || self.stopped() || velocity.z < 0.0 { Berth::Away } else { self.berth.0 }
+    }
     /// For test runs: everyone who could turn up does so now, one after the other.
     pub fn hurry(&mut self) {
         (self.smuggler_in, self.visitor_in, self.muster_in, self.hunter_in) = (0.5, 1.5, 6.0, 9.0);
@@ -233,6 +238,23 @@ pub enum Cue {
     Coin,
     Click,
     Alarm,
+    /// The ship's computer has something to say about it.
+    Say(Line),
+}
+
+/// What the instruments say about the player's ship.
+pub fn gauges(s: &Ship, life: &Career, galaxy: &Galaxy, course: &Course) -> Gauges {
+    Gauges {
+        hull: s.hull / s.hull_max,
+        shield: s.shield / s.shield_max,
+        rest: s.rest,
+        heat: s.heat,
+        jammed: s.jammed,
+        cooling: s.cooling,
+        fuel: life.fuel,
+        tank: life.range(),
+        leg: course.to.map(|to| galaxy.distance(life.system, to)),
+    }
 }
 
 /// A line of text for the player.
@@ -426,6 +448,7 @@ fn launch(
     }
     target.0 = None;
     cues.write(Cue::Launch);
+    cues.write(Cue::Say(Line::Launch));
     deeds.write(Deed::Launched);
 }
 
@@ -544,6 +567,7 @@ fn player_input(
                 Ok(_) => {
                     course.leap = Leap::Charging(0.0);
                     cues.write(Cue::Charge);
+                    cues.write(Cue::Say(Line::Charge));
                 }
             },
             _ => {}
@@ -751,6 +775,9 @@ fn shots(
                     traffic.wanted = order >= LAWLESS;
                     life.0.crime(250, order);
                     note(&mut notes, if traffic.wanted { "You fired on a lawful ship. The wardens want a word, and there is a price on you." } else { "You fired on a lawful ship. Out here, hardly anyone will hear of it." });
+                    if traffic.wanted {
+                        cues.write(Cue::Say(Line::Price));
+                    }
                 }
                 if soaked {
                     ripple(&mut commands, &ball, &mut blasts, who, ship.radius, place - ship_at.translation);
@@ -849,6 +876,7 @@ fn reap(
             Side::Muster | Side::Warden | Side::Hauler if mine => {
                 life.0.crime(if *side == Side::Hauler { 500 } else { 900 }, order);
                 note(&mut notes, format!("People will remember this. The price on you is {} credits.", life.0.price));
+                cues.write(Cue::Say(Line::Price));
             }
             Side::Shard if mine => note(&mut notes, "The light goes out, and the blades drift apart."),
             _ => {}
@@ -946,8 +974,10 @@ fn pods(
     mut cues: MessageWriter<Cue>,
     mut notes: MessageWriter<Note>,
     mut deeds: MessageWriter<Deed>,
+    mut told: Local<f32>,
 ) {
     let dt = time.delta_secs();
+    *told -= dt;
     for (e, mut at, mut motion, pod, shunned) in &mut pods {
         motion.velocity *= (-0.4 * dt).exp();
         at.translation += motion.velocity * dt;
@@ -960,6 +990,13 @@ fn pods(
         if gap.length() < 90.0 && life.0.loaded() < life.0.space() {
             // The scoop draws crates in, so nobody has to hit a two-metre drum by eye.
             motion.velocity = motion.velocity.lerp(gap.normalize_or_zero() * 45.0 + ship_motion.velocity, (dt * 3.0).min(1.0));
+        } else if gap.length() < 90.0 {
+            // Once, however many crates there are and however long the pilot circles them.
+            if *told <= 0.0 {
+                note(&mut notes, "The hold is full.");
+                cues.write(Cue::Say(Line::Full));
+            }
+            *told = 12.0;
         }
         if gap.length() < 9.0 {
             match life.0.scoop(pod.0) {
@@ -1041,6 +1078,7 @@ fn traffic(
                 send(Side::Hunter, me.translation + out * 2300.0 + Vec3::Y * 200.0, me.translation, (0.5 + life.0.price as f32 / 8000.0 + settings.level.rules().skill).clamp(0.2, 1.0));
                 note(&mut notes, format!("A headhunter has found you. The writ says {} credits.", life.0.price));
                 cues.write(Cue::Alarm);
+                cues.write(Cue::Say(Line::Hunter));
             }
             // Keeps well away from the station and its lamps.
             "smuggler" => send(Side::Smuggler, STATION + out * 2100.0 - Vec3::Y * 350.0, STATION + Vec3::new(-out.z, -0.15, out.x) * 6000.0, 0.5),
@@ -1057,6 +1095,9 @@ fn traffic(
                 }
                 note(&mut notes, if life.0.known[kind] == 0 { "Something is out there. It answers no hail.".to_string() } else { format!("{} on the scope.", VISITORS[kind].name) });
                 cues.write(Cue::Arrive);
+                if life.0.known[kind] == 0 {
+                    cues.write(Cue::Say(Line::Contact));
+                }
             }
         }
     }
@@ -1089,6 +1130,7 @@ fn traffic(
         }
         note(&mut notes, if n == 1 { "A raider is closing on you.".to_string() } else { format!("{n} raiders are closing on you.") });
         cues.write(Cue::Alarm);
+        cues.write(Cue::Say(if n == 1 { Line::Raider } else { Line::Raiders }));
     }
 }
 
@@ -1253,6 +1295,7 @@ fn berthing(
         } else {
             hands.hired = true;
             note(&mut notes, "The berthing pilot has the stick.");
+            cues.write(Cue::Say(Line::Pilot));
         }
     }
     if hands.hired {
@@ -1272,6 +1315,7 @@ fn berthing(
         life.0.hull = (ship.hull / ship.hull_max).clamp(0.05, 1.0);
         life.0.record.berths += 1;
         cues.write(Cue::Clamp);
+        cues.write(Cue::Say(Line::Berthed));
         deeds.write(Deed::Berthed);
         next.set(Screen::Docked);
     }
@@ -1354,10 +1398,12 @@ fn leap(
             *state = fresh_traffic(&life.0, &drift, state.calm);
             let s = &drift.0.systems[life.0.system];
             note(&mut notes, format!("{}. {}, {}.", s.name, s.trade.label(), s.order_label().to_lowercase()));
+            cues.write(Cue::Say(Line::Arrive));
             if let Some((wreck, n)) = adrift::salvage(s, &mut state.rng) {
                 let goods: Vec<_> = (0..n).map(|_| duty::loot(Side::Hauler, &mut state.rng)).collect();
                 crates(&mut commands, &models, &mut state.rng, wreck, Vec3::ZERO, &goods);
                 note(&mut notes, "A wreck on the way in. Not all of its cargo is gone.");
+                cues.write(Cue::Say(Line::Wreck));
             }
             cues.write(Cue::Arrive);
             deeds.write(Deed::Jumped);

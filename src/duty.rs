@@ -9,6 +9,7 @@ use crate::{
     play::{Course, Cue, Deed, Leap, Life, Note, Player, Ship, Sparks, Target, Traffic, crates, note, spawn_ship},
     scene::{Drift, Models, STATION},
     settings::Settings,
+    voice::Line,
     work::Task,
 };
 use bevy::prelude::*;
@@ -123,6 +124,7 @@ pub fn patrol(
             if watched {
                 life.0.crime(150, order);
                 note(&mut notes, "The hold is clean, but they saw it go. That puts a price on you.");
+                cues.write(Cue::Say(Line::Price));
             } else {
                 note(&mut notes, if n == 1 { "One crate out of the airlock.".into() } else { format!("{n} crates out of the airlock.") });
             }
@@ -145,6 +147,7 @@ pub fn patrol(
                 state.check = Check::Hailed { by, left: PATIENCE };
                 note(&mut notes, "Patrol: stop your engines and hold still. We are coming aboard.");
                 cues.write(Cue::Alarm);
+                cues.write(Cue::Say(Line::Patrol));
             } else if life.0.smuggling() {
                 note(&mut notes, "A patrol looked you over and lost interest.");
             }
@@ -165,11 +168,13 @@ pub fn patrol(
                 life.0.crime(300, order);
                 release(&mut commands, by, STATION);
                 note(&mut notes, format!("You ran from a patrol. The price on you is {} credits.", life.0.price));
+                cues.write(Cue::Say(Line::Price));
                 cues.write(Cue::Deny);
             } else if speed < STILL && far < BOARD {
                 state.check = Check::Aboard { by, left: SEARCH };
                 note(&mut notes, match bribe(&life.0, order) { Some((sum, _)) => format!("They are aboard. {sum} credits might make them forget what they see. G to try."), None => "They are aboard. Hold still.".to_string() });
                 cues.write(Cue::Clamp);
+                cues.write(Cue::Say(Line::Aboard));
             } else {
                 state.check = Check::Hailed { by, left };
             }
@@ -186,6 +191,7 @@ pub fn patrol(
                 life.0.crime(500, order);
                 release(&mut commands, by, STATION);
                 note(&mut notes, "You tore away with wardens in the airlock. They will not forget that.");
+                cues.write(Cue::Say(Line::Price));
                 cues.write(Cue::Alarm);
                 return;
             }
@@ -200,6 +206,7 @@ pub fn patrol(
                     life.0.crime(300, order);
                     let found = life.0.searched();
                     note(&mut notes, format!("An honest one. The contraband is gone, the fine is {} credits, and there is a price on you.", found.fine));
+                    cues.write(Cue::Say(Line::Price));
                     cues.write(Cue::Deny);
                 }
                 return;
@@ -219,6 +226,7 @@ pub fn patrol(
                 cues.write(Cue::Deny);
             } else if found.rescued == 0 {
                 note(&mut notes, "Nothing to find. Safe lanes, pilot.");
+                cues.write(Cue::Say(Line::Clean));
                 cues.write(Cue::Coin);
             }
         }
@@ -403,6 +411,7 @@ pub fn rob(
         life.0.crime(150, order);
         life.0.record.robbed += 1;
         note(&mut notes, format!("The hauler drops {n} crates and runs. The price on you is {} credits.", life.0.price));
+        cues.write(Cue::Say(Line::Price));
         cues.write(Cue::Coin);
     }
 }

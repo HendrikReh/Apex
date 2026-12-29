@@ -81,6 +81,10 @@ Above the bars the ship says what is wrong: lances too hot, with the seconds unt
 hull failing, low on fuel. A course may take several jumps. The game keeps the goal, shows how many are left and sets the next
 stop when you arrive.
 
+The ship's computer says the most important things out loud: trouble with the ship, who is after you, what a patrol wants, and
+how the jump and the approach are going. Settings has two voices for it, The Twins and The Many, or none. Everything that
+matters is on the display as well.
+
 A PS5 controller can fly the ship. The chart, the station and the menus stay on the keyboard, so keep it within reach.
 
 | Controller | Does |
@@ -99,7 +103,7 @@ light bar turns from teal to amber to red as shield and hull go. Hints and lesso
 Other controllers that macOS knows should fly as well, but the hints use the names on a PS5 controller.
 
 Settings has the resolution, with the sizes of Apple displays from 14 to 32 inches and of 34 and 38 inch ultrawides,
-full screen, separate volumes for effects and music, speed and direction of mouse and stick, vibration, and three levels
+full screen, separate volumes for effects, music and the ship's computer, its voice, speed and direction of mouse and stick, vibration, and three levels
 of difficulty. When the Mac cannot keep up, the game draws the 3D picture with fewer pixels, while text stays sharp. You
 can turn that off.
 
@@ -122,7 +126,8 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
 | `src/ui.rs`, `src/about.rs` | Every screen and dialog |
 | `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus on the keyboard |
-| `src/sound.rs` | Effects placed in space, and music that follows the danger |
+| `src/sound.rs` | Effects placed in space, music that follows the danger, and the voice of the ship |
+| `src/voice.rs` | What the ship's computer says, what is more important, and how long it waits before it says it again |
 | `src/dev.rs` | Test pictures, films and automatic flights |
 | `assets/shaders/` | Planets, sky, star, hulls, rocks and explosions |
 | `tools/build_models.py`, `tools/stations.py` | Ships and the build itself; stations |

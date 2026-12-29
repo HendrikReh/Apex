@@ -2,7 +2,7 @@
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
 //!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
@@ -40,6 +40,7 @@ use crate::{
     galaxy::Harbour,
     work::{Job, Task},
     scene::{Arrive, MainCamera, Models, Plated},
+    settings::{Set, Speaker},
     sky::Place,
     tutor::Tutor,
     pad::{Knob, Pad, Reading},
@@ -283,6 +284,9 @@ pub fn walk(
             ("ui-quit", 0) => { out.write(Do::Open(Sheet::Quit)); }
             ("ui-lesson", 0) => { out.write(Do::Lessons); }
             ("ui-learn", 0) => { out.write(Do::Lessons); }
+            // Listens to the other voices, then switches them off.
+            ("ui-sound", 5) => { out.write(Do::Set(Set::Speaker(Speaker::Many))); }
+            ("ui-sound", 10) => { out.write(Do::Set(Set::Speaker(Speaker::Off))); }
             ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad", _) => {}
             (_, 0) => { out.write(Do::BeginAnyway); }
             ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
@@ -372,7 +376,7 @@ pub fn walk(
                 out.write(Do::Launch);
             }
             // Jumps to the nearest wreck and helps itself to what is left.
-            ("ui-wreck", 1) => {
+            ("ui-wreck" | "ui-full", 1) => {
                 let wreck = |i: &usize| crate::adrift::wreck(&drift.0.systems[*i]).is_some();
                 let (from, to) = (0..drift.0.systems.len()).find_map(|i| Some((i, drift.0.in_range(i, life.0.fuel).into_iter().find(wreck)?))).expect("there are wrecks");
                 life.0.system = from;
@@ -420,6 +424,7 @@ pub fn walk(
             }
             ("ui-course", 3) => { out.write(Do::Plot); }
             ("ui-course", 4) => { out.write(Do::Launch); }
+            ("ui-full", 2) => { life.0.hold[0] += life.0.space().saturating_sub(life.0.loaded()); }
             ("ui-pause", 4) => { out.write(Do::Open(Sheet::Pause)); }
             ("ui-fight", 3) => {
                 let Ok((me, _)) = player.single() else { return };
@@ -484,7 +489,7 @@ pub fn walk(
             course.leap = Leap::Charging(0.0);
         }
     }
-    if view == "ui-wreck" && let Ok((me, motion)) = player.single() {
+    if matches!(view.as_str(), "ui-wreck" | "ui-full") && let Ok((me, motion)) = player.single() {
         let jumped = life.0.record.jumps > 0;
         if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
             course.leap = Leap::Charging(0.0);
@@ -582,8 +587,8 @@ pub fn learn(
         *wait = now + 0.5;
     };
     match (tutor.step, me) {
-        // To the settings, two pages on, one step faster, back, and into the first flight.
-        (None, _) if gamepad && !tutor.passed => tap(&mut keys, &[ArrowDown, ArrowDown, ArrowDown, Enter, Tab, Tab, ArrowDown, ArrowRight, Escape, Enter]),
+        // To the settings, a page on to pick the other voice, another page to go one step faster, back, and into the first flight.
+        (None, _) if gamepad && !tutor.passed => tap(&mut keys, &[ArrowDown, ArrowDown, ArrowDown, Enter, Tab, ArrowDown, ArrowDown, ArrowDown, ArrowRight, Enter, Tab, ArrowDown, ArrowRight, Escape, Enter]),
         (Some(0), _) if gamepad => pad.sim = Some(stick(Vec2::NEG_X, Vec2::ZERO)),
         (Some(1), _) if gamepad => pad.sim = Some(stick(Vec2::ZERO, Vec2::Y)),
         (Some(2), _) if gamepad => pad.sim = Some(Reading::default().hold(Knob::L2, true)),

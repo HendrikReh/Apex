@@ -16,7 +16,7 @@ pub fn facts(graphics: Option<&RenderAdapterInfo>) -> Vec<(&'static str, String)
         ("System", system.map_or("macOS".into(), |v| format!("macOS {v}"))),
         ("Graphics", graphics.map_or("unknown".into(), |g| format!("{}, {:?}", g.name, g.backend))),
         ("Engine", ENGINE.into()),
-        ("Made with", "Blender for the models, synthesised sound and music".into()),
+        ("Made with", "Blender for the models, synthesised sound and music, Kokoro-82M for the voices".into()),
         ("Career file", "~/Library/Application Support/Apex".into()),
         ("Source", env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://").into()),
     ]

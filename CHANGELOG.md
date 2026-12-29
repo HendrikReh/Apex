@@ -37,6 +37,10 @@ Saved careers from 0.1.0 still load.
   fuel stand above the bars for as long as they are true.
 - **Courses over several jumps.** The game remembers where you want to go, counts the jumps left and sets the next stop when
   you arrive.
+- **The ship's computer speaks.** It warns you about the ship, raiders and patrols, and comments on jumps and landings.
+  Settings, Sound has two voices, The Twins and The Many, with a volume of their own, or none. The music steps back while it
+  speaks.
+- The game says so when a crate is in reach and the hold is full.
 - **Menus on the keyboard.** The arrow keys move from button to button and from system to system on the chart, Return
   presses, Tab turns the page.
 - “Copy for a Bug Report” in the About dialog puts version, system, graphics chip, frame time, settings and place on the

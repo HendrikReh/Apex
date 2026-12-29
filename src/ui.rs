@@ -21,15 +21,15 @@ use crate::{
     menu,
     pad::Pad,
     radar::{self, Blip, Scope, Spot},
-    play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Target, Traffic},
+    play::{Course, Cue, Deed, Hands, Leap, Life, Note, Player, Pod, SHOT_SPEED, Screen, Ship, Target, Traffic, gauges},
     duty::{Check, Quarry},
     folk::{Side, VISITORS, enemies},
     work::Job,
     scene::{Arrive, Drift, MainCamera, STATION},
-    settings::{DISPLAYS, LOUDEST, Level, SWIFTEST, Set, Settings},
+    settings::{DISPLAYS, LOUDEST, Level, SWIFTEST, Set, Settings, Speaker},
     sky::Place,
     tutor::{LESSONS, Tutor},
-    warn::{FAILING, Gauges, Warning, warnings},
+    warn::{FAILING, Warning, warnings},
 };
 
 /// Blending is linear, so even two per cent of a sunlit hull shows through.
@@ -756,6 +756,15 @@ fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings, control
             Tab::Sound => {
                 steps(p, "Effects", (0, LOUDEST), s.effects_volume, Set::Effects);
                 steps(p, "Music", (0, LOUDEST), s.music_volume, Set::Music);
+                setting(p, "Ship's computer", |p| {
+                    for who in Speaker::ALL {
+                        choice(p, who.name(), s.speaker == who, Do::Set(Set::Speaker(who)));
+                    }
+                });
+                if s.speaker != Speaker::Off {
+                    steps(p, "Its volume", (1, LOUDEST), s.speaker_volume, Set::SpeakerVolume);
+                }
+                p.spawn(text(s.speaker.describe(), body(16.0), MUTED));
             }
             Tab::Controls => {
                 steps(p, "Mouse speed", (1, SWIFTEST), s.mouse_speed, Set::MouseSpeed);
@@ -1434,17 +1443,17 @@ fn live_text(
                 (Leap::Idle, Some(to)) if course.goal.is_some_and(|g| g != to) => format!("Next stop {}, {:.1} ly", drift.0.systems[to].name, drift.0.distance(life.0.system, to)),
                 _ => String::new(),
             },
-            Live::Berth => match (traffic.berth.0, hands.hired) {
+            Live::Berth => match hands.hired {
                 _ if let Check::Hailed { left, .. } = traffic.check => format!("Stop and hold still. {} cuts the engines. {:.0}", if pad.flying { "Circle" } else { "X" }, left.ceil()),
                 _ if let Check::Aboard { left, .. } = traffic.check => format!("Wardens aboard. Hold still. {:.0}", left.ceil()),
                 _ if traffic.wanted => "Wanted. To berth here is to give yourself up.".into(),
-                (_, true) => format!("Berthing pilot flying. {} to take over.", if pad.flying { "Triangle" } else { "B" }),
-                // No advice on arriving to someone on the way out.
-                _ if me.is_some_and(|(_, m)| m.velocity.z < 0.0) => String::new(),
-                (Berth::TooFast, _) => "Too fast. Below 45.".into(),
-                (Berth::Crooked, _) => "Nose towards the station.".into(),
-                (Berth::Lane, _) => "In the lane.".into(),
-                _ => String::new(),
+                true => format!("Berthing pilot flying. {} to take over.", if pad.flying { "Triangle" } else { "B" }),
+                _ => match me.map_or(Berth::Away, |(_, m)| traffic.lane(false, m.velocity)) {
+                    Berth::TooFast => "Too fast. Below 45.".into(),
+                    Berth::Crooked => "Nose towards the station.".into(),
+                    Berth::Lane => "In the lane.".into(),
+                    _ => String::new(),
+                },
             },
             Live::TargetName => match (target.0.and_then(|t| ships.get(t).ok()), me) {
                 (Some((t, side, mark)), Some((m, _))) => {
@@ -1497,19 +1506,7 @@ fn alert(life: Res<Life>, drift: Res<Drift>, course: Res<Course>, player: Query<
     if lines.is_empty() {
         return;
     }
-    let now = player.single().map_or(vec![], |s| {
-        warnings(&Gauges {
-            hull: s.hull / s.hull_max,
-            shield: s.shield / s.shield_max,
-            rest: s.rest,
-            heat: s.heat,
-            jammed: s.jammed,
-            cooling: s.cooling,
-            fuel: life.0.fuel,
-            tank: life.0.range(),
-            leg: course.to.map(|to| drift.0.distance(life.0.system, to)),
-        })
-    });
+    let now = player.single().map_or(vec![], |s| warnings(&gauges(s, &life.0, &drift.0, &course)));
     for (mut text, mut tint, line) in &mut lines {
         let what = now.get(line.0);
         let words = what.map_or(String::new(), |w| w.text());
