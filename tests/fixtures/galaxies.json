@@ -1,0 +1,116 @@
+[
+  {
+    "seed": 1984,
+    "index": 0,
+    "id": 4790281674048419061,
+    "name": "Underlamp",
+    "world": "Temperate",
+    "trade": "Orchard",
+    "at": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "order": 0.95,
+    "route": [
+      0
+    ]
+  },
+  {
+    "seed": 1984,
+    "index": 1,
+    "id": 2240099476899091361,
+    "name": "Rookwake",
+    "world": "Ember",
+    "trade": "Orchard",
+    "at": [
+      -2.720949,
+      -0.14137137,
+      3.1860282
+    ],
+    "order": 0.600605,
+    "route": [
+      0,
+      1
+    ]
+  },
+  {
+    "seed": 1984,
+    "index": 239,
+    "id": 3353939993951384509,
+    "name": "Farrow's Vigil",
+    "world": "Desert",
+    "trade": "Cistern",
+    "at": [
+      -2.052309,
+      -3.8912354,
+      -1.815877
+    ],
+    "order": 0.588207,
+    "route": [
+      0,
+      239
+    ]
+  },
+  {
+    "seed": 37,
+    "index": 54,
+    "id": 12542973344330971983,
+    "name": "Umberrigg",
+    "world": "Orchid",
+    "trade": "Outpost",
+    "at": [
+      -12.359616,
+      -0.6676725,
+      -3.3455937
+    ],
+    "order": 0.720452,
+    "route": [
+      0,
+      3,
+      54
+    ]
+  },
+  {
+    "seed": 37,
+    "index": 176,
+    "id": 17488673978658860553,
+    "name": "Widowfell",
+    "world": "Giant",
+    "trade": "Cistern",
+    "at": [
+      9.776297,
+      1.9883709,
+      -14.751207
+    ],
+    "order": 0.399096,
+    "route": [
+      0,
+      2,
+      8,
+      9,
+      176
+    ]
+  },
+  {
+    "seed": 0,
+    "index": 113,
+    "id": 17367210910196021047,
+    "name": "Gravelfall",
+    "world": "Desert",
+    "trade": "Archive",
+    "at": [
+      -20.691072,
+      -1.7849287,
+      -5.2526407
+    ],
+    "order": 0.283601,
+    "route": [
+      0,
+      1,
+      40,
+      106,
+      113
+    ]
+  }
+]

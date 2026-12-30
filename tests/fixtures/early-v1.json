@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "seed": 1984,
+  "credits": 3467,
+  "system": 1,
+  "day": 1.1,
+  "fuel": 2.8,
+  "hull": 0.84,
+  "hold": [
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2
+  ],
+  "paid": [
+    0,
+    42,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    955
+  ],
+  "fittings": [
+    0,
+    0,
+    1,
+    0,
+    0,
+    1
+  ],
+  "shifts": [
+    {
+      "system": 0,
+      "good": 1,
+      "amount": -3.0,
+      "day": 0.0
+    }
+  ],
+  "record": {
+    "jumps": 1,
+    "berths": 2,
+    "raiders": 1,
+    "profit": -3,
+    "crates_sold": 5,
+    "visited": [
+      0,
+      1
+    ]
+  },
+  "trained": true
+}

@@ -79,6 +79,7 @@ pub struct Puff {
 
 /// The ball every blast is drawn on.
 #[derive(Resource)]
+#[cfg_attr(test, derive(Default))]
 pub struct Ball(Handle<Mesh>);
 
 #[derive(Component)]
@@ -199,7 +200,7 @@ fn tunnel(
             let k = ((t - (JUMP_CHARGE - 0.55)) / 0.55).max(0.0);
             (k * k, k.powi(6))
         }
-        Leap::Tunnel(t) => (((JUMP_TUNNEL - t) / 0.55).min(1.0), (-t * 6.0).exp() + (-(JUMP_TUNNEL - 0.5 - t).abs() * 9.0).exp() * 0.5),
+        Leap::Tunnel(t, _) => (((JUMP_TUNNEL - t) / 0.55).min(1.0), (-t * 6.0).exp() + (-(JUMP_TUNNEL - 0.5 - t).abs() * 9.0).exp() * 0.5),
         Leap::Idle => (0.0, 0.0),
     };
     seen.set_if_neq(if solid > 0.0 { Visibility::Inherited } else { Visibility::Hidden });

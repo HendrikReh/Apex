@@ -2,13 +2,15 @@
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
-//!                          ui-lesson, ui-flight, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-training, ui-practice, ui-duplicate, ui-new-career, ui-careers, ui-archive, ui-rename, ui-recovery, ui-delete, ui-save-failed, ui-retire-failed, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
+//!                          ui-lesson, ui-flight, ui-cockpit, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
 //!                          ui-raid (three raiders at once, by the real way in), ui-hired (flies out and calls the berthing pilot),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would),
 //!                          ui-pad (the same with a made-up controller, menus included), ui-keys (the same with the menus on the keyboard)
+//!   APEX_SEED=1984         Drift for every developer view (1984 by default)
+//!   APEX_VERIFY=1         check ui-learn, ui-pad, ui-keys, ui-tour or ui-wreck by the single APEX_SHOTS deadline
 //!   APEX_SYSTEM=12         which system to look at it in
 //!                          (for ui-tour the kind of station to visit, 0 to 6; for ui-come the kind of visitor, 0 to 2)
 //!
@@ -21,6 +23,9 @@
 //!   APEX_METER=1           log every two seconds how long pictures took; "free" does not wait for the display
 //!
 //! Pictures are drawn to an image in memory, so no window appears.
+
+mod run;
+pub use run::Run;
 
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
@@ -45,12 +50,16 @@ use crate::{
     sky::Place,
     tutor::Tutor,
     pad::{Knob, Pad, Reading, keys_of},
-    ui::{Desk, Do, Front, Sheet, Tab},
+    ui::{Desk, Do, Front, Pending, Sheet, Start, Tab},
 };
 
 #[derive(Resource, Default)]
 pub struct Dev {
     shots: Vec<f32>,
+    size: UVec2,
+    fixed: Option<f32>,
+    pub meter: Option<String>,
+    check: Option<run::Scenario>,
     /// First and last second of a film.
     pub film: Option<(f32, f32)>,
     frame: u32,
@@ -58,31 +67,19 @@ pub struct Dev {
     pub system: Option<usize>,
     pad: bool,
     canvas: Option<Handle<Image>>,
-    leave: Option<f32>,
+    capture_deadline: Option<f32>,
     step: u32,
 }
 
 impl Dev {
-    pub fn from_env() -> Self {
-        let var = |k: &str| std::env::var(k).ok();
-        Self {
-            shots: var("APEX_SHOTS").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()).collect(),
-            film: var("APEX_FILM").and_then(|s| s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))),
-            view: var("APEX_VIEW"),
-            system: var("APEX_SYSTEM").and_then(|s| s.parse().ok()),
-            pad: var("APEX_PAD").is_some(),
-            ..default()
-        }
-    }
     pub fn active(&self) -> bool {
-        !self.shots.is_empty() || self.film.is_some()
+        self.canvas.is_some() || !self.shots.is_empty() || self.film.is_some()
     }
     pub fn canvas(&self) -> Option<Handle<Image>> {
         self.canvas.clone()
     }
     pub fn size(&self) -> UVec2 {
-        let size = std::env::var("APEX_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some(UVec2::new(w.parse().ok()?, h.parse().ok()?))));
-        size.unwrap_or(UVec2::new(1920, 1080))
+        self.size
     }
     /// Pixels per unit of the interface: 1 up to 1080 lines, more on sharper displays.
     pub fn density(&self) -> f32 {
@@ -94,20 +91,12 @@ impl Dev {
     }
     /// Test runs draw every pixel unless told otherwise. `APEX_SCALE=auto` lets the game decide.
     pub fn scale(&self) -> Option<f32> {
-        match std::env::var("APEX_SCALE") {
-            Ok(s) => s.parse().ok(),
-            Err(_) => self.active().then_some(1.0),
-        }
+        self.fixed
     }
     /// Looking at a model or a place, with no menus in the way.
     pub fn posing(&self) -> bool {
         self.view.as_deref().is_some_and(|v| !v.starts_with("ui-"))
     }
-}
-
-/// `APEX_SETTINGS` holds what would be in settings.json.
-pub fn settings() -> crate::settings::Settings {
-    std::env::var("APEX_SETTINGS").ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 /// Gives the pictures somewhere to go. Has to run before `picture::setup`.
@@ -116,32 +105,58 @@ pub fn off_screen(mut dev: ResMut<Dev>, mut images: ResMut<Assets<Image>>) {
     dev.canvas = Some(images.add(Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None)));
 }
 
-pub fn shots(time: Res<Time<Real>>, mut dev: ResMut<Dev>, mut commands: Commands, mut exit: MessageWriter<AppExit>, stats: Res<DiagnosticsStore>) {
-    let now = time.elapsed_secs();
-    if dev.leave.is_some_and(|t| now > t) {
-        exit.write(AppExit::Success);
+pub fn shots(
+    time: Res<Time<Real>>,
+    mut dev: ResMut<Dev>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+    captures: Query<(), With<Screenshot>>,
+    stats: Res<DiagnosticsStore>,
+    (mut deeds, tutor, run): (MessageReader<Deed>, Res<Tutor>, Res<Run>),
+) {
+    if let Some(check) = &mut dev.check {
+        for deed in deeds.read() {
+            check.observe(*deed);
+        }
     }
-    if let Some((from, to)) = dev.film
-        && now >= from
-        && dev.leave.is_none()
-    {
+    let now = time.elapsed_secs();
+    // Bevy removes each request after its save observer runs. A fixed delay could cut off a slow readback.
+    if let Some(deadline) = dev.capture_deadline {
+        if captures.is_empty() {
+            exit.write(AppExit::Success);
+        } else if now >= deadline {
+            eprintln!("FAIL timed out waiting for the last screenshot");
+            exit.write(AppExit::error());
+        }
+        return;
+    }
+    if let Some((from, to)) = dev.film && now >= from {
         let _ = std::fs::create_dir_all("shots/film");
         commands.spawn(Screenshot(dev.target())).observe(save_to_disk(format!("shots/film/{:05}.png", dev.frame)));
         dev.frame += 1;
         if now >= to {
-            // Writing the last pictures takes real time, and this clock only counts frames.
-            dev.leave = Some(now + 4.0);
+            dev.capture_deadline = Some(now + 30.0);
         }
     }
     if dev.shots.first().is_some_and(|t| now >= *t) {
         let t = dev.shots.remove(0);
+        if let Some(check) = dev.check.take() {
+            let view = dev.view.as_deref().unwrap_or_default();
+            let seed = run.seed(time.elapsed());
+            if let Err(why) = check.result(tutor.passed) {
+                eprintln!("FAIL {view} seed={seed} deadline={t}s: {why}");
+                exit.write(AppExit::error());
+                return;
+            }
+            eprintln!("PASS {view} seed={seed} deadline={t}s");
+        }
         let _ = std::fs::create_dir_all("shots");
         let name = format!("shots/{}{}-{t}.png", dev.view.as_deref().unwrap_or("game"), dev.system.map_or(String::new(), |s| format!("-{s}")));
         let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average()).unwrap_or(0.0);
         info!("{name}: {frame:.1} ms per frame");
         commands.spawn(Screenshot(dev.target())).observe(save_to_disk(name));
         if dev.shots.is_empty() {
-            dev.leave = Some(now + 1.5);
+            dev.capture_deadline = Some(now + 30.0);
         }
     }
 }
@@ -243,6 +258,10 @@ pub fn pose(
     *done = true;
 }
 
+fn bribe_system(galaxy: &crate::galaxy::Galaxy) -> Option<usize> {
+    galaxy.systems.iter().position(|s| s.order > 0.45 && s.order < 0.75)
+}
+
 /// Walks through the menus to the screen asked for, the way a player would.
 #[allow(clippy::too_many_arguments)]
 pub fn walk(
@@ -269,6 +288,13 @@ pub fn walk(
     if due(step) {
         dev.step += 1;
         // Test runs can start their career anywhere.
+        if step == 1 && view == "ui-bribe" && dev.system.is_none() {
+            // A patrol needs enough order to turn up, and little enough to take money.
+            if let Some(i) = bribe_system(&drift.0) {
+                life.0.system = i;
+                arrive.write(Arrive(i));
+            }
+        }
         if step == 1 && view != "ui-tour" && let Some(system) = dev.system {
             // For `ui-come` it is the kind of visitor to look for.
             let place = if view == "ui-come" { (0..drift.0.systems.len()).find(|i| crate::folk::haunt(&drift.0, *i) == Some(system)).unwrap_or(0) } else { system };
@@ -282,6 +308,19 @@ pub fn walk(
                 out.write(Do::Open(Sheet::Settings));
                 out.write(Do::Tab(match view.as_str() { "ui-sound" => Tab::Sound, "ui-controls" => Tab::Controls, "ui-difficulty" => Tab::Difficulty, _ => Tab::Display }));
             }
+            ("ui-training" | "ui-replace" | "ui-new-career" | "ui-careers" | "ui-archive" | "ui-rename" | "ui-recovery" | "ui-delete", 0) => {
+                let sheet = match view.as_str() {
+                    "ui-training" | "ui-replace" => Sheet::NewPilot(Start::Lessons),
+                    "ui-new-career" => Sheet::NewPilot(Start::Docked),
+                    "ui-recovery" => Sheet::Recover,
+                    "ui-delete" => Sheet::Delete,
+                    "ui-rename" => Sheet::Rename,
+                    _ => Sheet::Careers,
+                };
+                front.preview_pilot(sheet, view == "ui-archive");
+            }
+            ("ui-save-failed", 2) => { out.write(Do::Open(Sheet::Failed(Pending::Stay))); }
+            ("ui-retire-failed", 2) => { out.write(Do::Open(Sheet::Failed(Pending::Retire))); }
             ("ui-quit", 0) => { out.write(Do::Open(Sheet::Quit)); }
             ("ui-lesson", 0) => { out.write(Do::Lessons); }
             ("ui-learn", 0) => { out.write(Do::Lessons); }
@@ -289,7 +328,8 @@ pub fn walk(
             ("ui-sound", 5) => { out.write(Do::Set(Set::Speaker(Speaker::Many))); }
             ("ui-sound", 10) => { out.write(Do::Set(Set::Speaker(Speaker::Off))); }
             ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad" | "ui-keys", _) => {}
-            (_, 0) => { out.write(Do::BeginAnyway); }
+            (_, 0) => { out.write(Do::Begin); }
+            ("ui-practice" | "ui-duplicate", 1) => front.preview_station(view == "ui-practice"),
             ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
             ("ui-yard", 1) => {
                 life.0.credits = 24_310;

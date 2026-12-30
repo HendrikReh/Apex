@@ -14,6 +14,7 @@ mod market;
 mod menu;
 mod pad;
 mod picture;
+mod profiles;
 mod play;
 mod radar;
 mod scene;
@@ -39,10 +40,16 @@ fn asset_dir() -> String {
 }
 
 fn main() {
-    let dev = dev::Dev::from_env();
+    let (run, dev, settings) = dev::Dev::from_env().unwrap_or_else(|why| {
+        eprintln!("Apex: {why}");
+        std::process::exit(2);
+    });
     let testing = dev.active();
-    // Test runs start from the same settings every time.
-    let settings = if testing { dev::settings() } else { settings::Settings::load(&career::Career::folder()) };
+    let seed = run.seed(std::time::Duration::ZERO);
+    let meter = dev.meter.clone();
+    if run.folder().is_none() {
+        eprintln!("Apex view={} seed={seed}", dev.view.as_deref().unwrap_or("game"));
+    }
     let first = dev.system.unwrap_or(galaxy::HOME);
     let mut app = App::new();
     app.add_plugins(
@@ -61,24 +68,22 @@ fn main() {
     .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(DirectionalLightShadowMap { size: 4096 })
-    .insert_resource(scene::Drift(galaxy::Galaxy::new(1984, career::SYSTEMS)))
-    .insert_resource(play::Life(career::Career::new(1984)))
+    .insert_resource(scene::Drift(galaxy::Galaxy::new(seed, career::SYSTEMS)))
+    .insert_resource(play::Life(career::Career::new(seed)))
+    .insert_resource(run)
     .insert_resource(dev)
     .add_message::<scene::Arrive>()
     .add_systems(Startup, (scene::load_models, scene::spawn_camera, move |mut a: MessageWriter<scene::Arrive>| { a.write(scene::Arrive(first)); }))
-    .add_systems(Update, (scene::arrive, scene::turn_rocks, dev::pose, dev::shots).chain())
+    .add_systems(Update, (scene::clear_system, scene::arrive, scene::turn_rocks, dev::pose, dev::shots).chain().after(play::FlightStep))
     .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems).before(pad::Handled))
-    .add_systems(Update, dev::walk.run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
-    // Test runs never touch a real career, not even those that open a window.
-    let staged = app.world().resource::<dev::Dev>().view.is_some();
-    app.world_mut().resource_mut::<ui::Front>().off_disk = testing || staged;
+    .add_systems(Update, dev::walk.before(ui::Controls).run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
     if app.world().resource::<dev::Dev>().film.is_some() {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 30.0)));
     }
     if testing {
         app.add_systems(PreStartup, dev::off_screen);
     }
-    if let Ok(how) = std::env::var("APEX_METER") {
+    if let Some(how) = meter {
         app.add_systems(Update, dev::meter);
         if how == "free" {
             app.add_systems(PreStartup, |mut w: Query<&mut Window>| w.iter_mut().for_each(|mut w| w.present_mode = bevy::window::PresentMode::AutoNoVsync));

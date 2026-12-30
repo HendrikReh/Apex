@@ -17,7 +17,7 @@ use crate::{
     dev::Dev,
     play::{Cue, Note, Player, Screen, Ship},
     settings::Settings,
-    ui::{Do, Front, Sheet},
+    ui::{Front, Sheet},
 };
 
 /// The buttons that do something, by the names Sony gives them. On other controllers their places count.
@@ -247,7 +247,7 @@ pub struct Handled;
 pub struct PadPlugin;
 impl Plugin for PadPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().in_set(Handled).after(InputSystems)).add_systems(Update, (lost, feel, stay_awake));
+        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().in_set(Handled).after(InputSystems)).add_systems(Update, (feel, stay_awake));
     }
 }
 
@@ -336,16 +336,6 @@ fn press(
     } else {
         // A key in a menu does not take the helm away, so `flying` stays as it is.
         pad.leading = used || pad.leading && !any && *nudge < 80.0;
-    }
-}
-
-/// An empty battery must not cost the ship.
-fn lost(pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, mut had: Local<bool>, mut out: MessageWriter<Do>, mut hint: MessageWriter<Note>) {
-    let gone = *had && !pad.here && pad.flying;
-    *had = pad.here;
-    if gone && *screen.get() == Screen::Flight && front.sheet == Sheet::None {
-        out.write(Do::Open(Sheet::Pause));
-        hint.write(Note("The controller is gone. Mouse and keyboard fly the ship as well.".into()));
     }
 }
 
@@ -536,6 +526,27 @@ mod tests {
             assert!((0.0..=1.0).contains(&strength) && (0.0..=1.0).contains(&sharpness) && seconds < 1.0, "{cue:?}");
         }
         assert!(glow(1.0, 1.0).y > glow(0.0, 1.0).y && glow(1.0, 0.2) == glow(0.0, 0.2));
+    }
+
+    #[test]
+    fn held_buttons_need_a_fresh_press_after_a_menu() {
+        let mut app = App::new();
+        app.init_resource::<Pad>()
+            .init_resource::<Front>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(State::new(Screen::Flight))
+            .add_message::<KeyboardInput>()
+            .add_systems(Update, press);
+        let held = Reading::default().hold(Knob::Triangle, true).hold(Knob::R2, true);
+        for (sheet, reading, active) in [(Sheet::Pause, held, false), (Sheet::None, held, false), (Sheet::None, Reading::default(), false), (Sheet::None, held, true)] {
+            app.world_mut().resource_mut::<Front>().sheet = sheet;
+            app.world_mut().resource_mut::<Pad>().now = reading;
+            app.update();
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            assert_eq!(keys.just_pressed(KeyCode::KeyB), active);
+            assert_eq!(keys.pressed(KeyCode::ControlLeft), active);
+        }
     }
 
     /// Apple lets a program make up a controller. This one checks that each button ends up where it belongs.

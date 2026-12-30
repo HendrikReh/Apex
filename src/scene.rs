@@ -58,6 +58,7 @@ pub struct Rock {
 }
 
 #[derive(Resource)]
+#[cfg_attr(test, derive(Default))]
 pub struct Models {
     pub saltwing: Handle<WorldAsset>,
     pub burr: Handle<WorldAsset>,
@@ -305,11 +306,19 @@ pub fn turn_rocks(time: Res<Time>, mut rocks: Query<(&mut Transform, &Rock)>) {
 #[derive(Message)]
 pub struct Arrive(pub usize);
 
+/// Remove shots and traffic with the scenery, before any destination entities are spawned.
+pub fn clear_system(mut arrivals: MessageReader<Arrive>, mut commands: Commands, old: Query<Entity, With<Local>>) {
+    if arrivals.read().count() > 0 {
+        for e in &old {
+            commands.entity(e).despawn();
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn arrive(
     mut arrivals: MessageReader<Arrive>,
     mut commands: Commands,
-    old: Query<Entity, With<Local>>,
     drift: Res<Drift>,
     models: Res<Models>,
     time: Res<Time>,
@@ -322,9 +331,6 @@ pub fn arrive(
     mut backdrops: ResMut<Assets<sky::Backdrop>>,
 ) {
     let Some(Arrive(to)) = arrivals.read().last() else { return };
-    for e in &old {
-        commands.entity(e).despawn();
-    }
     let system = &drift.0.systems[*to];
     let place = sky::spawn(
         &mut commands, system, time.elapsed_secs(), &mut images, &mut meshes, &mut grounds, &mut airs, &mut rings, &mut stars, &mut backdrops,

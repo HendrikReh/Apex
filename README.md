@@ -1,6 +1,6 @@
 # Apex
 
-**[Controls and help](pages/help.html)** · **[Changelog](CHANGELOG.md)**
+**[Controls and help](pages/help.html)** · **[Changelog](CHANGELOG.md)** · **[Architecture](docs/architecture.md)**
 
 An open-ended space trading and combat game for Apple silicon Macs, written in Rust with [Bevy](https://bevy.org) 0.20.
 
@@ -41,8 +41,16 @@ Developed and tested on macOS 27.3 with an M4 Pro.
 
 ## Play
 
-Choose “First flight” to begin. Its ten short lessons take you from turning the ship to selling your first crate, and the
-career you start there is yours to keep.
+Choose “First flight” for ten short lessons, from turning the ship to selling your first crate. Your first berth saves
+a new pilot, even if you come home early. “New career” skips the lessons and starts at the station. With pilots on
+file, “First flight” also offers “Training”. Leave training and the ship goes back to the school. Nothing is saved.
+
+“Continue” takes the most recently played pilot back to the last berth. Open “Careers” to choose another pilot,
+read a retired pilot’s record, rename a pilot with the keyboard (Backspace erases a letter), recover the last
+readable backup or delete an active pilot and all their backups. Return defaults to cancelling deletion and recovery.
+Names may repeat. The number beside each record tells them apart. “Duplicate career” at the station saves a separate
+copy and leaves you in the original ship. Each pilot keeps a difficulty. Your last choice sets the next pilot’s
+level. Display, controls and sound apply to everyone.
 
 | Input | Does |
 | --- | --- |
@@ -79,7 +87,11 @@ It reaches 5,000 metres, and 1,500 while somebody is after you. It has no names,
 
 Above the bars the ship says what is wrong: lances too hot, with the seconds until they fire again, shield down or charging,
 hull failing, low on fuel. A course may take several jumps. The game keeps the goal, shows how many are left and sets the next
-stop when you arrive.
+stop when you arrive. Press J again while charging to cancel without spending fuel. Jumping away from a patrol
+counts as running under the law of the system you leave. Shots stay behind.
+
+Opening a menu or chart, switching away or losing the controller pauses flight. Release the fire control before
+firing again after a menu.
 
 The ship's computer says the most important things out loud: trouble with the ship, who is after you, what a patrol wants, and
 how the jump and the approach are going. Settings has two voices for it, The Twins and The Many, or none. Everything that
@@ -115,28 +127,38 @@ full screen, separate volumes for effects, music and the ship's computer, its vo
 of difficulty. When the Mac cannot keep up, the game draws the 3D picture with fewer pixels, while text stays sharp. You
 can turn that off.
 
-The game saves each time you berth or trade, in `~/Library/Application Support/Apex`.
+The game saves when you berth, trade, change jobs or fittings, launch or quit at a station. Each pilot has a folder
+under `~/Library/Application Support/Apex/careers`. Earlier careers are imported once. The originals stay in place.
+Apex keeps up to three earlier checkpoints. Trades less than 30 seconds apart share one backup. If a save fails, check the
+disk and choose “Retry”. A purchase goes through only once. “Quit without saving” discards changes since the last
+successful save. If retirement fails, you can retry or keep playing.
 
 ## Change things
 
 | Path | What |
 | --- | --- |
 | `src/galaxy.rs`, `src/market.rs` | The star systems, their names and economies; goods and prices |
-| `src/career.rs` | Purse, hold, ranks, upgrades and the save file |
+| `src/career.rs` | Purse, hold, ranks and upgrades |
+| `src/career/disk.rs`, `src/career/store.rs` | Read older formats, validate checkpoints, lock, save, retire and recover |
+| `src/profiles.rs`, `src/ui/pilots.rs` | Import, list and manage pilots, keep difficulty and separate training |
+| `tests/fixtures/`, `src/career/store/compatibility.rs`, `src/profiles/compatibility.rs`, `src/ui/checks.rs` | Historical examples, storage tests and menu checks |
 | `src/folk.rs` | Who is out there, who fights whom, and what can be learnt about the visitors |
 | `src/work.rs`, `src/duty.rs` | The job board; boardings, convoys, bounties and robbery in flight |
 | `src/flight.rs`, `src/play.rs` | How ships move, aim and think; combat, docking and jumps |
+| `src/play/checks.rs` | Flight tests with simulated input, patrols and jumps |
 | `src/tutor.rs` | The ten lessons |
 | `src/solid.rs` | What a ship can bump into at a station |
 | `src/radar.rs`, `src/warn.rs` | What the radar shows, where, and how far it reaches; what is wrong with the ship, in words |
 | `src/adrift.rs` | Where rocks, satellites and wrecks lie, and what is left in a wreck |
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
-| `src/ui.rs`, `src/about.rs` | Every screen and dialog |
+| `src/ui.rs`, `src/about.rs` | Screens, dialogs and menu actions |
 | `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus without a mouse |
 | `src/sound.rs` | Effects placed in space, music that follows the danger, and the voice of the ship |
 | `src/voice.rs` | What the ship's computer says, what is more important, and how long it waits before it says it again |
-| `src/dev.rs` | Test pictures, films and automatic flights |
+| `src/dev.rs`, `src/dev/run.rs` | Test pictures, films, automated flights, run modes and scenario results |
+| `justfile`, `tools/shoot.sh`, `tools/shoot.py`, `tools/test_shoot.py` | Local checks, fresh screenshots and tests for the capture tool |
+| [Contributor guides](docs/architecture.md) | The current code, accepted decisions and how to verify changes |
 | `assets/shaders/` | Planets, sky, star, hulls, rocks and explosions |
 | `tools/build_models.py`, `tools/stations.py` | Ships and the build itself; stations |
 | `tools/cargo.py`, `tools/orbit.py` | One container for each kind of good; satellites, wrecks and rocks |
@@ -170,6 +192,10 @@ PYTHON_WITH_KOKORO tools/make_voice.py MODEL_FOLDER
 cargo test
 ```
 
+For the [local verification commands](docs/testing.md), install `just` and Python 3.11 or newer. Run `just verify-local` for the
+quick checks. `just verify-full-local` also needs Metal and `cargo-audit` with a current local advisory database.
+It runs five flights in sequence. Each must reach its goal and write a fresh picture. The logs and pictures go to `shots/`.
+
 The game can also look at itself without opening a window. This saves a picture of a fight after four and a half seconds to
 `shots/`:
 
@@ -180,7 +206,15 @@ APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
 `APEX_VIEW=ui-learn` goes through all ten lessons, `ui-pad` does the same with a made-up controller and `ui-keys` with
 the menus on the keyboard, `ui-tour` buys, launches, jumps, docks and sells, and `ui-board`, `ui-escort`, `ui-bounty`,
 `ui-rob` and `ui-wreck` play out a boarding, an escort, a bounty, a robbery and a salvage. All options are listed at the
-top of `src/dev.rs`. These runs never touch your saved career.
+top of `src/dev.rs`. These runs never touch your saved career. Developer runs, including a view in a window or the frame meter alone, use isolated settings and
+no player files. Leave the developer variables unset for ordinary play.
+
+The default test Drift uses seed 1984. Set `APEX_SEED` to repeat another one. For example, after a release build:
+
+```bash
+APEX_SEED=37 APEX_BIN=./target/release/apex tools/shoot.sh 4.5 ui-fight
+APEX_VERIFY=1 APEX_BIN=./target/release/apex tools/shoot.sh 88 ui-tour
+```
 
 ## Licence
 

@@ -346,3 +346,34 @@ mod tests {
         assert!((0..20).all(|seed| Galaxy::new(seed, 40).systems[HOME].order > 0.9));
     }
 }
+
+#[cfg(test)]
+mod compatibility {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Sample {
+        seed: u64, index: usize, id: u64, name: String, world: String, trade: String,
+        at: [f32; 3], order: f32, route: Vec<usize>,
+    }
+
+    fn matches(g: &Galaxy, sample: &Sample) -> bool {
+        let s = &g.systems[sample.index];
+        s.seed == sample.id && s.name == sample.name && format!("{:?}", s.world) == sample.world && s.trade.label() == sample.trade
+            && s.at.iter().zip(sample.at).all(|(a, b)| (a - b).abs() < 0.0001)
+            && (s.order - sample.order).abs() < 0.00001
+            && g.route(HOME, sample.index, BASE_RANGE).as_ref() == Some(&sample.route)
+    }
+
+    #[test]
+    fn historical_systems_keep_their_identity_and_routes() {
+        let rows: Vec<Sample> = serde_json::from_str(include_str!("../tests/fixtures/galaxies.json")).unwrap();
+        assert_eq!(rows.len(), 6);
+        for mut sample in rows {
+            let g = Galaxy::new(sample.seed, crate::career::SYSTEMS);
+            assert!(matches(&g, &sample), "seed {} index {}", sample.seed, sample.index);
+            sample.id ^= 1;
+            assert!(!matches(&g, &sample));
+        }
+    }
+}

@@ -57,7 +57,11 @@ pub struct TutorPlugin;
 
 impl Plugin for TutorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Tutor>().add_systems(Update, (watch, drone.run_if(in_state(Screen::Flight))).chain());
+        app.init_resource::<Tutor>().add_systems(Update,
+            (watch, drone.run_if(in_state(Screen::Flight))).chain()
+                .after(crate::play::FlightStep).run_if(crate::ui::uncovered).run_if(crate::play::outside_tunnel)
+                .run_if(|screen: Res<State<Screen>>| matches!(screen.get(), Screen::Flight | Screen::Docked)),
+        );
     }
 }
 

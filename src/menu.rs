@@ -26,7 +26,7 @@ pub struct Ring {
     what: Option<Do>,
     at: Vec2,
     place: Option<(Screen, Sheet)>,
-    /// Return went down in a menu and is not up again. In flight the same key fires.
+    /// A fire control used in a menu stays disarmed until released.
     pub held: bool,
     /// Seconds until an arrow key that is held down counts again.
     again: f32,
@@ -70,7 +70,8 @@ fn next_system(from: Vec2, all: &[Vec2], dir: Vec2) -> Option<usize> {
 fn first(all: &[Spot], front: &Front, life: &Life) -> Option<usize> {
     let find = |what: Do| all.iter().position(|s| s.1 == what);
     match front.sheet {
-        Sheet::Quit | Sheet::Overwrite | Sheet::Retire => find(Do::Close),
+        Sheet::Delete | Sheet::Recover | Sheet::Rename | Sheet::Quit | Sheet::NewPilot(_) | Sheet::Retire | Sheet::Failed(crate::ui::Pending::Retire) => find(Do::Close),
+        Sheet::Failed(_) => find(Do::Retry),
         Sheet::Chart => find(Do::Pick(front.picked.unwrap_or(life.0.system))),
         _ => None,
     }
@@ -94,6 +95,7 @@ fn follow(all: &[Spot], now: usize, dir: Vec2) -> Option<usize> {
 pub fn steer(
     time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
+    buttons_down: Res<ButtonInput<MouseButton>>,
     mut mouse: MessageReader<CursorMoved>,
     screen: Res<State<Screen>>,
     front: Res<Front>,
@@ -110,7 +112,8 @@ pub fn steer(
 ) {
     use KeyCode::*;
     let ring = &mut *ring;
-    ring.held &= keys.any_pressed([Enter, NumpadEnter]);
+    let trigger = keys.any_pressed([Enter, NumpadEnter, ControlLeft]) || buttons_down.pressed(MouseButton::Left);
+    ring.held = trigger && (ring.held || *screen.get() != Screen::Flight || front.sheet != Sheet::None);
     if mouse.read().any(|m| m.delta.is_some_and(|d| d.length() > 0.5)) {
         ring.on = false;
     }
@@ -226,6 +229,26 @@ pub fn paint(ring: Res<Ring>, buttons: Query<(Entity, &Act, &UiGlobalTransform, 
 mod tests {
     use super::*;
     use crate::galaxy::Galaxy;
+
+    #[test]
+    fn return_defaults_to_keeping_the_career() {
+        use crate::ui::{Pending, Start};
+        let life = Life(crate::career::Career::new(1));
+        for (sheet, risk, safe) in [
+            (Sheet::NewPilot(Start::Lessons), Do::StartPilot, Do::Close),
+            (Sheet::NewPilot(Start::Docked), Do::StartPilot, Do::Close),
+            (Sheet::Failed(Pending::Quit), Do::QuitUnsaved, Do::Retry),
+            (Sheet::Failed(Pending::Retire), Do::Retry, Do::Close),
+            (Sheet::Delete, Do::Delete, Do::Close),
+            (Sheet::Recover, Do::Recover, Do::Close),
+            (Sheet::Retire, Do::Retire, Do::Close),
+        ] {
+            let mut front = Front::default();
+            front.sheet = sheet;
+            let all = [(Entity::PLACEHOLDER, risk, Rect::default()), (Entity::PLACEHOLDER, safe, Rect::default())];
+            assert_eq!(first(&all, &front, &life), Some(1));
+        }
+    }
 
     const DIRS: [Vec2; 4] = [Vec2::NEG_X, Vec2::X, Vec2::NEG_Y, Vec2::Y];
 

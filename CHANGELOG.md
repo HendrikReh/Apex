@@ -9,6 +9,14 @@ Saved careers from 0.1.0 still load.
 
 ### Added
 
+- **Careers.** Choose a pilot, rename one, make a copy at a station or read a retired pilot’s record. Each pilot
+  keeps a difficulty. Returning pilots can take the lessons in a separate career or train without saving.
+- **Recovery.** Apex imports older careers once, keeps the originals and offers recovery from a readable backup.
+  Rapid trades share a backup. Only one game at a time can write to a pilot.
+- Local checks in `justfile`, [contributor guides](docs/architecture.md) and five self-checking flights.
+  Set `APEX_VERIFY=1` with one screenshot deadline to check the lessons, tour or salvage.
+- Developer flights start in Drift 1984. `APEX_SEED` chooses another. The bribe view looks for a suitable patrol.
+
 - **Jobs.** Every station has a board with bounties on named raiders, contracts for the military, escorts for convoys that
   launch and jump with you, and work for clients who give no name. You can hold three jobs at a time.
 - **Contraband.** Hushdust, stolen lances and captives join the unstamped crates. Loosely watched places sell the goods,
@@ -65,6 +73,16 @@ Saved careers from 0.1.0 still load.
 - `AGENTS.md` is the one set of instructions for coding agents, and `CLAUDE.md` only imports it.
 
 ### Fixed
+
+- Offscreen runs wait for the last picture to finish before quitting.
+- Starting again keeps earlier pilots. Return cancels deletion and recovery by default.
+- A failed save stops launch or quit and offers a retry. A failed retirement leaves the career open.
+- Flight and lessons pause while menus are open, including the frames that open and close them.
+- Patrols settle departures under local law. Shots and other traffic stay behind when you jump.
+
+- Developer runs, including the frame meter and views in a window, have no access to the player store.
+  Invalid capture times stop the run before the game opens.
+- `tools/shoot.sh` now requires Python 3.11+, keeps logs and reports a failed run, timeout or missing fresh picture.
 
 - Below 20 pictures a second, ships moved slower than everything else around them.
 - In full screen on a 4K display the game could stay at about 43 pictures a second. “Keep it smooth” now counts every late

@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "seed": 37,
+  "credits": 18275,
+  "system": 54,
+  "day": 9.0,
+  "fuel": 3.0,
+  "hull": 1.0,
+  "hold": [
+    0,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    1,
+    2,
+    2
+  ],
+  "paid": [
+    0,
+    42,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    955,
+    375,
+    1510,
+    0
+  ],
+  "fittings": [
+    0,
+    0,
+    1,
+    0,
+    0,
+    1
+  ],
+  "shifts": [
+    {
+      "system": 0,
+      "good": 1,
+      "amount": -3.0,
+      "day": 0.0
+    }
+  ],
+  "record": {
+    "jumps": 4,
+    "berths": 2,
+    "raiders": 1,
+    "profit": -3,
+    "crates_sold": 5,
+    "visited": [
+      0,
+      3,
+      54
+    ],
+    "jobs": 5,
+    "earned": 1410,
+    "guarded": 2,
+    "robbed": 1,
+    "freed": 3
+  },
+  "trained": true,
+  "price": 675,
+  "known": [
+    1,
+    0,
+    2
+  ],
+  "taken": [
+    51,
+    63,
+    72
+  ],
+  "jobs": [
+    {
+      "id": 63,
+      "task": {
+        "Escort": {
+          "to": 3,
+          "left": 2,
+          "of": 3
+        }
+      },
+      "pay": 930,
+      "by": 15.0
+    },
+    {
+      "id": 72,
+      "task": {
+        "Hunt": {
+          "name": "Old Finch",
+          "system": 176
+        }
+      },
+      "pay": 1640,
+      "by": 18.0
+    }
+  ]
+}

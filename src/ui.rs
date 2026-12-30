@@ -1,5 +1,7 @@
 //! Start screen, HUD, station, chart, dialogs and the end of a career.
 
+mod pilots;
+
 use bevy::{
     asset::RenderAssetUsages,
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
@@ -15,6 +17,7 @@ use bevy::{
 use crate::{
     about,
     adrift::Craft,
+    dev::Run,
     career::{Career, Fitting},
     flight::{self, Berth, Motion},
     market::{CAPTIVES, Counter, GOODS, LAWLESS},
@@ -53,8 +56,27 @@ pub enum Sheet {
     About,
     Settings,
     Quit,
-    /// Starting over while a career is on disk.
-    Overwrite,
+    Careers,
+    Rename,
+    Delete,
+    Recover,
+    NewPilot(Start),
+    Retire,
+    Failed(Pending),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Start {
+    Lessons,
+    Docked,
+}
+
+/// What to finish after the file operation succeeds. Never repeat a purchase on retry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pending {
+    Stay,
+    Launch,
+    Quit,
     Retire,
 }
 
@@ -80,7 +102,15 @@ pub enum Desk {
 #[derive(Message, Clone, Copy, PartialEq, Debug)]
 pub enum Do {
     Begin,
-    BeginAnyway,
+    StartPilot,
+    Train,
+    Browse(bool),
+    Rename,
+    Delete,
+    Recover,
+    Duplicate,
+    Retry,
+    QuitUnsaved,
     Continue,
     Lessons,
     Open(Sheet),
@@ -114,6 +144,8 @@ pub enum Do {
 #[derive(Resource, Default)]
 pub struct Front {
     pub sheet: Sheet,
+    /// Closing a menu consumes the whole frame, including any flight keys pressed with Return.
+    covered: bool,
     pub desk: Desk,
     pub tab: Tab,
     pub picked: Option<usize>,
@@ -124,9 +156,9 @@ pub struct Front {
     /// Bumped to redraw.
     stamp: u32,
     has_save: bool,
+    pilots: pilots::Pilots,
     /// The day this career was last saved, to say what quitting would lose. None before its first berth.
     saved_day: Option<f32>,
-    pub off_disk: bool,
     /// Whether the details for a bug report made it to the clipboard. None before anyone asked.
     copied: Option<bool>,
 }
@@ -208,21 +240,35 @@ struct Glyphs {
 #[derive(Resource, Default)]
 struct Log(Vec<(String, f32)>);
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Controls;
+
+pub fn uncovered(front: Res<Front>) -> bool {
+    !front.covered && front.sheet == Sheet::None
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Front>()
-            .init_resource::<Log>()
-            .init_resource::<menu::Ring>()
-            .add_message::<Do>()
-            .add_observer(on_activate)
+        controls(app);
+        app.init_resource::<Log>()
             .add_systems(Startup, draw_glyphs)
-            .add_systems(Startup, |mut front: ResMut<Front>| front.has_save = !front.off_disk && Career::load(&Career::folder()).is_some())
+            .add_systems(Startup, pilots::startup)
+            .add_systems(Update, pilots::type_name.before(Controls))
             .add_systems(OnEnter(Screen::Docked), dock)
             .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
-            .add_systems(Update, (menu::steer, shortcuts, closing, looking_away, act, copy_report, hold_time, grab_mouse, title_camera, redraw, menu::paint, live_text, bars, alert, marks, scan, log, skins).chain());
+            .add_systems(Update, copy_report.after(Controls).before(redraw))
+            .add_systems(Update, (grab_mouse, title_camera, redraw, menu::paint, live_text, bars, alert, marks, scan, log, skins).chain().after(Controls));
     }
+}
+
+pub(crate) fn controls(app: &mut App) {
+    app.init_resource::<Front>()
+        .init_resource::<menu::Ring>()
+        .add_message::<Do>()
+        .add_observer(on_activate)
+        .add_systems(Update, (menu::steer, shortcuts, closing, act, looking_away, hold_time).chain().in_set(Controls));
 }
 
 fn on_activate(ev: On<Activate>, acts: Query<&Act>, mut out: MessageWriter<Do>, mut cues: MessageWriter<Cue>) {
@@ -246,7 +292,7 @@ fn shortcuts(keys: Res<ButtonInput<KeyCode>>, screen: Res<State<Screen>>, front:
     if keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight]) && keys.just_pressed(KeyCode::Comma) && matches!(front.sheet, Sheet::None | Sheet::Pause) {
         out.write(Do::Open(Sheet::Settings));
     }
-    if keys.just_pressed(KeyCode::KeyM) && (flying || *screen.get() == Screen::Docked) && !matches!(course.leap, Leap::Tunnel(_)) {
+    if keys.just_pressed(KeyCode::KeyM) && (flying || *screen.get() == Screen::Docked) && !matches!(course.leap, Leap::Tunnel(..)) {
         match front.sheet {
             Sheet::Chart => out.write(Do::Close),
             Sheet::None => out.write(Do::Open(Sheet::Chart)),
@@ -256,9 +302,25 @@ fn shortcuts(keys: Res<ButtonInput<KeyCode>>, screen: Res<State<Screen>>, front:
 }
 
 /// Whoever switches to another program in mid-flight finds the ship where they left it.
-fn looking_away(mut focus: MessageReader<WindowFocused>, screen: Res<State<Screen>>, front: Res<Front>, mut out: MessageWriter<Do>) {
-    if focus.read().last().is_some_and(|f| !f.focused) && *screen.get() == Screen::Flight && front.sheet == Sheet::None {
-        out.write(Do::Open(Sheet::Pause));
+fn looking_away(
+    mut focus: MessageReader<WindowFocused>,
+    screen: Res<State<Screen>>,
+    mut front: ResMut<Front>,
+    pad: Res<Pad>,
+    mut had: Local<bool>,
+    mut hint: MessageWriter<Note>,
+) {
+    let lost = *had && !pad.here;
+    *had = pad.here;
+    let mut away = false;
+    for event in focus.read() {
+        away |= !event.focused;
+    }
+    if *screen.get() == Screen::Flight && front.sheet == Sheet::None && (away || lost) {
+        front.sheet = Sheet::Pause;
+        if lost {
+            hint.write(Note("The controller is gone. Mouse and keyboard fly the ship as well.".into()));
+        }
     }
 }
 
@@ -269,25 +331,64 @@ fn closing(mut asked: MessageReader<WindowCloseRequested>, front: Res<Front>, mu
     }
 }
 
-fn dock(mut life: ResMut<Life>, mut front: ResMut<Front>) {
+fn dock(life: Res<Life>, mut front: ResMut<Front>, run: Res<Run>) {
     front.sheet = Sheet::None;
     front.desk = Desk::Market;
-    save(&mut life, &mut front);
+    checkpoint(&life, &mut front, &run, Pending::Stay);
 }
 
-fn save(life: &mut Life, front: &mut Front) {
-    front.saved_day = Some(life.0.day);
-    if front.off_disk {
-        return;
+fn checkpoint(life: &Life, front: &mut Front, run: &Run, pending: Pending) -> bool {
+    save(life, front, run, pending, false)
+}
+
+fn save(life: &Life, front: &mut Front, run: &Run, pending: Pending, trade: bool) -> bool {
+    if !front.pilots.training && let Some(folder) = run.folder() {
+        let result = front.pilots.checkpoint(folder, &life.0, pending, trade);
+        if let Err(e) = result {
+            error!("career operation {pending:?} failed: {e}");
+            front.sheet = Sheet::Failed(pending);
+            return false;
+        }
+        front.has_save = pending != Pending::Retire;
+        if front.has_save {
+            front.saved_day = Some(life.0.day);
+        }
     }
-    match life.0.save(&Career::folder()) {
-        Ok(()) => front.has_save = true,
-        Err(e) => error!("could not save: {e}"),
+    front.sheet = Sheet::None;
+    true
+}
+
+impl Sheet {
+    /// A stale button from behind a dialog can still send an activation.
+    fn accepts(self, action: Do) -> bool {
+        match (self, action) {
+            (Sheet::Failed(Pending::Retire), Do::Close) => true,
+            (Sheet::Failed(_), Do::Retry) => true,
+            (Sheet::Failed(pending), Do::QuitUnsaved) => pending != Pending::Retire,
+            (Sheet::Failed(_), _) => false,
+            (_, Do::Retry | Do::QuitUnsaved) => false,
+            (_, Do::Open(Sheet::Quit) | Do::Close) => true,
+            (_, Do::StartPilot) => matches!(self, Sheet::NewPilot(_)),
+            (_, Do::Train) => self == Sheet::NewPilot(Start::Lessons),
+            (_, Do::Open(Sheet::Delete | Sheet::Recover | Sheet::Rename) | Do::Browse(_)) => self == Sheet::Careers,
+            (_, Do::Rename) => self == Sheet::Rename,
+            (_, Do::Delete) => self == Sheet::Delete,
+            (_, Do::Recover) => self == Sheet::Recover,
+            (Sheet::Careers, Do::Continue) => true,
+            (_, Do::Retire) => self == Sheet::Retire,
+            (_, Do::Quit) => self == Sheet::Quit,
+            (Sheet::Pause, Do::ToTitle | Do::Open(Sheet::About | Sheet::Settings)) => true,
+            (Sheet::Settings, Do::Tab(_) | Do::Set(_)) => true,
+            (Sheet::Chart, Do::Pick(_) | Do::Plot | Do::Zoom) => true,
+            (Sheet::About, Do::Report) => true,
+            _ => self == Sheet::None,
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn act(
+    run: Res<Run>,
     mut todo: MessageReader<Do>,
     mut front: ResMut<Front>,
     mut life: ResMut<Life>,
@@ -304,7 +405,15 @@ fn act(
     mut notes: MessageWriter<Note>,
     mut deeds: MessageWriter<Deed>,
 ) {
+    let initial = front.sheet;
+    front.covered = initial != Sheet::None;
     for what in todo.read().copied() {
+        // The confirmation must already have been on screen when the input arrived.
+        let confirm = matches!(what, Do::StartPilot | Do::Train | Do::Delete | Do::Recover | Do::Rename | Do::Retry | Do::QuitUnsaved | Do::Retire | Do::Quit);
+        if !front.sheet.accepts(what) || (front.sheet != initial && confirm) {
+            continue;
+        }
+        front.covered |= front.sheet != Sheet::None;
         front.stamp += 1;
         let docked = *screen.get() == Screen::Docked;
         let mut begin = |life: &mut Life, drift: &mut Drift, career: Career| {
@@ -315,47 +424,110 @@ fn act(
             life.0 = career;
         };
         match what {
-            Do::Begin if front.has_save => front.sheet = Sheet::Overwrite,
-            Do::Begin | Do::BeginAnyway | Do::Lessons => {
-                let seed = 1984 + (time.elapsed().as_nanos() % 9973) as u64;
+            Do::Begin | Do::Lessons | Do::StartPilot | Do::Train if *screen.get() == Screen::Title => {
+                let start = match (what, front.sheet) {
+                    (Do::StartPilot | Do::Train, Sheet::NewPilot(start)) => start,
+                    (Do::Lessons, _) => Start::Lessons,
+                    _ => Start::Docked,
+                };
+                if (front.has_save || front.pilots.returning()) && matches!(what, Do::Begin | Do::Lessons) {
+                    front.sheet = Sheet::NewPilot(start);
+                    continue;
+                }
+                front.pilots.training = what == Do::Train;
+                front.has_save = false;
+                front.pilots.message = None;
+                let seed = run.seed(time.elapsed());
                 begin(&mut life, &mut drift, Career::new(seed));
-                *tutor = if what == Do::Lessons { Tutor::start() } else { Tutor::default() };
+                *tutor = if start == Start::Lessons { Tutor::start() } else { Tutor::default() };
                 *course = default();
                 front.sheet = Sheet::None;
                 front.retired = false;
                 front.saved_day = None;
-                // Lessons start in flight. They leave a career on disk alone until the first berth.
-                next.set(if what == Do::Lessons { Screen::Flight } else { Screen::Docked });
+                next.set(if start == Start::Lessons { Screen::Flight } else { Screen::Docked });
+                break;
             }
-            Do::Continue => {
-                if let Some(career) = Career::load(&Career::folder()) {
-                    begin(&mut life, &mut drift, career);
-                    *tutor = default();
-                    *course = default();
-                    front.sheet = Sheet::None;
-                    next.set(Screen::Docked);
-                } else {
-                    front.has_save = false;
+            Do::Continue if matches!(screen.get(), Screen::Title | Screen::Over) && front.has_save => {
+                let Some(root) = run.folder() else { continue };
+                let sheet = front.sheet;
+                match front.pilots.resume(root, sheet) {
+                    Ok(career) => {
+                        if let Some(p) = &front.pilots.active { settings.level = p.level; }
+                        front.saved_day = Some(career.day);
+                        begin(&mut life, &mut drift, career);
+                        *tutor = default();
+                        *course = default();
+                        front.sheet = Sheet::None;
+                        next.set(Screen::Docked);
+                        break;
+                    }
+                    Err(e) => {
+                        warn!("could not open pilot: {e}");
+                        front.pilots.message = Some("Could not open this pilot. Check Careers and other open games.");
+                    }
+                }
+            }
+            Do::Open(Sheet::Rename | Sheet::Delete | Sheet::Recover) | Do::Browse(_) | Do::Rename | Do::Delete | Do::Recover => {
+                front.manage(&run, what);
+            }
+            Do::Duplicate if docked && !front.pilots.training && front.pilots.writer.is_some() => {
+                if let Some(root) = run.folder() && let Some(p) = &front.pilots.active {
+                    let line = match crate::profiles::duplicate(root, p, &life.0) {
+                        Ok(_) => "Copy saved. You are still flying the original.",
+                        Err(_) => "Could not save a copy.",
+                    };
+                    notes.write(Note(line.into()));
                 }
             }
             Do::Open(sheet) => {
+                if sheet == Sheet::Careers {
+                    if *screen.get() != Screen::Title { continue; }
+                    front.refresh(&run);
+                }
                 front.sheet = sheet;
                 front.copied = None;
                 if sheet == Sheet::Chart {
                     front.picked = course.goal.or(course.to);
                 }
             }
-            Do::Close => front.sheet = if matches!(front.sheet, Sheet::About | Sheet::Settings) && *screen.get() == Screen::Flight { Sheet::Pause } else { Sheet::None },
+            Do::Close => front.sheet = match front.sheet {
+                Sheet::Rename | Sheet::Delete | Sheet::Recover => Sheet::Careers,
+                Sheet::About | Sheet::Settings if *screen.get() == Screen::Flight => Sheet::Pause,
+                _ => Sheet::None,
+            },
             Do::ToTitle => {
                 *tutor = default();
                 front.sheet = Sheet::None;
+                front.pilots.writer = None;
+                front.pilots.active = None;
+                front.pilots.training = false;
+                settings.level = front.pilots.level;
+                front.refresh(&run);
                 next.set(Screen::Title);
+                break;
             }
-            Do::Quit => {
-                if docked {
-                    save(&mut life, &mut front);
+            Do::QuitUnsaved => { exit.write(AppExit::Success); }
+            Do::Quit if !docked => { exit.write(AppExit::Success); }
+            Do::Launch | Do::Quit | Do::Retire | Do::Retry if docked => {
+                let pending = match (what, front.sheet) {
+                    (Do::Retry, Sheet::Failed(pending)) => pending,
+                    (Do::Launch, _) => Pending::Launch,
+                    (Do::Quit, _) => Pending::Quit,
+                    (Do::Retire, _) if life.0.may_retire() && !front.pilots.training => Pending::Retire,
+                    _ => continue,
+                };
+                if checkpoint(&life, &mut front, &run, pending) {
+                    match pending {
+                        Pending::Stay => {}
+                        Pending::Launch => next.set(Screen::Flight),
+                        Pending::Quit => { exit.write(AppExit::Success); }
+                        Pending::Retire => {
+                            front.retired = true;
+                            front.has_save = false;
+                            next.set(Screen::Over);
+                        }
+                    }
                 }
-                exit.write(AppExit::Success);
             }
             Do::Desk(d) => front.desk = d,
             Do::Buy(..) | Do::Sell(..) | Do::Fit(_) | Do::Service | Do::Settle | Do::Free if docked => {
@@ -398,7 +570,7 @@ fn act(
                         cues.write(Cue::Coin);
                     }
                 }
-                save(&mut life, &mut front);
+                save(&life, &mut front, &run, Pending::Stay, matches!(what, Do::Buy(..) | Do::Sell(..)));
             }
             Do::Take(id) if docked => {
                 match life.0.accept(&drift.0, id) {
@@ -410,27 +582,21 @@ fn act(
                         cues.write(Cue::Coin);
                     }
                 }
-                save(&mut life, &mut front);
+                checkpoint(&life, &mut front, &run, Pending::Stay);
             }
             Do::GiveUp(id) if docked => {
                 life.0.drop_job(id);
-                save(&mut life, &mut front);
+                checkpoint(&life, &mut front, &run, Pending::Stay);
             }
             Do::Show(system) => {
                 front.sheet = Sheet::Chart;
                 front.picked = Some(system);
             }
-            Do::Launch if docked => {
-                save(&mut life, &mut front);
-                front.sheet = Sheet::None;
-                next.set(Screen::Flight);
-            }
             Do::Pick(i) => front.picked = Some(i),
             Do::Zoom => front.wide = !front.wide,
             Do::Tab(tab) => front.tab = tab,
             Do::Set(change) => {
-                settings.apply(change);
-                if !front.off_disk && let Err(e) = settings.save(&Career::folder()) {
+                if let Err(e) = front.pilots.change(&run, &mut settings, change) {
                     warn!("could not keep the settings: {e}");
                 }
             }
@@ -442,15 +608,6 @@ fn act(
                     front.sheet = Sheet::None;
                 }
             }
-            Do::Retire if docked && life.0.may_retire() => {
-                front.sheet = Sheet::None;
-                front.retired = true;
-                front.has_save = false;
-                if !front.off_disk {
-                    Career::bury(&Career::folder());
-                }
-                next.set(Screen::Over);
-            }
             _ => {}
         }
     }
@@ -459,6 +616,7 @@ fn act(
 /// Puts what a bug report needs on the clipboard. It goes nowhere else.
 #[allow(clippy::too_many_arguments)]
 fn copy_report(
+    run: Res<Run>,
     mut todo: MessageReader<Do>,
     mut front: ResMut<Front>,
     mut clipboard: ResMut<Clipboard>,
@@ -471,7 +629,7 @@ fn copy_report(
     drift: Res<Drift>,
     pad: Res<Pad>,
 ) {
-    if !todo.read().any(|d| *d == Do::Report) {
+    if !todo.read().any(|d| *d == Do::Report) || front.sheet != Sheet::About {
         return;
     }
     let mut more: Vec<_> = picture.map(|p| ("Picture", p.describe())).into_iter().collect();
@@ -482,7 +640,7 @@ fn copy_report(
     more.extend(place.map(|at| ("Place", format!("galaxy {}, system {} ({}), day {:.0}, {at}", life.0.seed, life.0.system, drift.0.systems[life.0.system].name, life.0.day + 1.0))));
     let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average());
     let report = about::report(graphics.as_deref(), frame, &more);
-    front.copied = Some(if front.off_disk {
+    front.copied = Some(if run.folder().is_none() {
         // Test runs keep their hands off the clipboard too.
         info!("report:\n{report}");
         true
@@ -655,12 +813,39 @@ fn redraw(
             Sheet::About => about_dialog(p, graphics.as_deref(), front.copied),
             Sheet::Settings => settings_dialog(p, front.tab, &settings, pad.here),
             Sheet::Quit => quit_dialog(p, *screen.get(), &front, &life.0),
-            Sheet::Overwrite => dialog(p, 560.0, |p| {
-                p.spawn(text("Start over?", head(40.0), PAPER));
-                p.spawn(text("You have a career on file. The first time you berth, the new one replaces it.", body(17.0), PAPER));
+            Sheet::Careers | Sheet::Rename | Sheet::Delete | Sheet::Recover => pilots::dialog_for(p, &front),
+            Sheet::NewPilot(start) => dialog(p, 600.0, |p| {
+                let lessons = start == Start::Lessons;
+                let (title, line) = if lessons {
+                    ("First flight", "Training ends when you leave. A new pilot keeps a separate career from the first berth.")
+                } else {
+                    ("New pilot?", "You start at the station with a separate career. Your other pilots keep their ships.")
+                };
+                p.spawn(text(title, head(40.0), PAPER));
+                p.spawn(text(line, body(17.0), PAPER));
                 p.spawn(row(10.0)).with_children(|p| {
-                    strong(p, "Start a new career", Do::BeginAnyway);
-                    plain(p, "Keep the old one", Do::Close);
+                    strong(p, "Cancel", Do::Close);
+                    if lessons { plain(p, "Training", Do::Train); }
+                    plain(p, "New pilot", Do::StartPilot);
+                });
+            }),
+            Sheet::Failed(pending) => dialog(p, 600.0, |p| {
+                let (title, line) = match pending {
+                    Pending::Retire => ("Could not retire", "Your career is still open. Check the disk and try again."),
+                    Pending::Launch => ("Could not save", "Still at the station. Retry to save and launch. Quitting now loses unsaved changes."),
+                    Pending::Quit => ("Could not save", "Retry to save and quit. Quitting without saving loses unsaved changes."),
+                    Pending::Stay => ("Could not save", "Check the disk and try again. Quitting now loses unsaved changes."),
+                };
+                p.spawn(text(title, head(40.0), PAPER));
+                p.spawn(text(line, body(17.0), PAPER));
+                p.spawn(row(10.0)).with_children(|p| {
+                    if pending == Pending::Retire {
+                        strong(p, "Stay", Do::Close);
+                        plain(p, "Retry retirement", Do::Retry);
+                    } else {
+                        strong(p, "Retry", Do::Retry);
+                        plain(p, "Quit without saving", Do::QuitUnsaved);
+                    }
                 });
             }),
             Sheet::Retire => dialog(p, 560.0, |p| {
@@ -787,7 +972,7 @@ fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings, control
                         p.spawn(text(level.describe(), body(17.0), if on { PAPER } else { MUTED }));
                     });
                 }
-                p.spawn(text("You can change this at any time, even in flight. Prices, pay and ranks stay the same.", body(16.0), MUTED));
+                p.spawn(text("Each pilot keeps a difficulty. Your last choice sets the next pilot’s level. Prices, pay and ranks stay the same.", body(16.0), MUTED));
             }
         });
         p.spawn(row(10.0)).with_children(|p| strong(p, "Close", Do::Close));
@@ -818,8 +1003,10 @@ fn title(p: &mut ChildSpawnerCommands, front: &Front, controller: bool) {
             entry(p, "New career", Do::Begin, false);
         }
         entry(p, "Settings", Do::Open(Sheet::Settings), false);
+        entry(p, "Careers", Do::Open(Sheet::Careers), false);
         entry(p, "About", Do::Open(Sheet::About), false);
         entry(p, "Quit", Do::Open(Sheet::Quit), false);
+        if let Some(line) = front.pilots.message { p.spawn(text(line, body(16.0), AMBER)); }
         // Nothing else on this screen would show that it was found.
         if controller {
             p.spawn(text("Controller ready.\nD-pad moves, Cross selects, Circle goes back.", body(15.0), PAPER)).insert(Node { max_width: px(420), margin: UiRect::new(px(6), px(0), px(18), px(0)), ..default() });
@@ -862,13 +1049,14 @@ fn quit_dialog(p: &mut ChildSpawnerCommands, screen: Screen, front: &Front, life
     dialog(p, 540.0, |p| {
         p.spawn(text("Quit Apex?", head(40.0), PAPER));
         let line = match screen {
-            Screen::Flight if front.saved_day.is_none() && front.has_save => "This career is saved when you first berth. Until then your earlier one stays as it is.",
+            _ if front.pilots.training => "Training ends here. Nothing from this flight will be saved.",
             Screen::Flight if front.saved_day.is_none() => "Your career is saved when you first berth. This flight will be lost.",
             Screen::Flight if front.saved_day.is_some_and(|d| life.day > d) => "Your career was last saved when you berthed. Everything since then, including the last jump, will be lost.",
             Screen::Flight => "Your career was last saved at the station. This flight will be lost.",
-            _ => "Your career is saved.",
+            Screen::Docked => "Apex will save your career before quitting.",
+            _ => "",
         };
-        if screen != Screen::Title {
+        if !line.is_empty() {
             p.spawn(text(line, body(17.0), PAPER));
         }
         p.spawn(row(10.0)).with_children(|p| {
@@ -902,7 +1090,7 @@ fn key_list(p: &mut ChildSpawnerCommands, controller: bool) {
         ]
     } else {
         &[
-            ("", 152.0, &[("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband"), ("Arrows, Return", "Menus")]),
+            ("", 152.0, &[("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband"), ("Arrows, Return", "Menus"), ("Backspace", "Erase a letter in Rename")]),
             ("", 152.0, &[("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob"), ("Tab, Esc", "Next page, back")]),
         ]
     };
@@ -960,6 +1148,7 @@ fn ending(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &Dr
             }
         });
         p.spawn(row(10.0)).with_children(|p| {
+            if let Some(line) = front.pilots.message { p.spawn(text(line, body(16.0), AMBER)); }
             if front.has_save && !front.retired {
                 strong(p, "Return to your last berth", Do::Continue);
                 plain(p, "Start screen", Do::ToTitle);
@@ -1007,7 +1196,9 @@ fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &D
         } else if tutor.passed {
             p.spawn(panel(Node { padding: pad(20.0, 16.0), ..col(6.0) })).with_children(|p| {
                 p.spawn(text("That is all there is to teach", bold(16.0), TEAL));
-                p.spawn(text("The rest is practice. The career you started is yours to keep.", body(15.0), PAPER));
+                let line = if front.pilots.training { "Training ends when you leave. Choose New career to fly for keeps." }
+                    else { "The rest is practice. The career you started is yours to keep." };
+                p.spawn(text(line, body(15.0), PAPER));
             });
         }
         p.spawn(panel(Node { padding: pad(20.0, 18.0), ..col(9.0) })).with_children(|p| {
@@ -1046,7 +1237,12 @@ fn station(p: &mut ChildSpawnerCommands, front: &Front, life: &Career, drift: &D
             p.spawn(button(Do::Free, wide.clone(), INK_2, INK_3)).with_child(text(if captives == 1 { "Set the captive free".into() } else { format!("Set {captives} captives free") }, bold(16.0), TEAL));
         }
         p.spawn(button(Do::Open(Sheet::Chart), wide.clone(), INK_2, INK_3)).with_child(text("Chart", bold(16.0), PAPER));
-        if life.may_retire() {
+        if front.pilots.training {
+            p.spawn(text("Training · no saves", bold(16.0), AMBER));
+        } else if front.pilots.active.is_some() {
+            p.spawn(button(Do::Duplicate, wide.clone(), INK_2, INK_3)).with_child(text("Duplicate career", bold(16.0), PAPER));
+        }
+        if life.may_retire() && !front.pilots.training {
             p.spawn(button(Do::Open(Sheet::Retire), wide.clone(), INK_2, INK_3)).with_child(text("Retire", bold(16.0), TEAL));
         }
         p.spawn(button(Do::Launch, wide, AMBER, Color::srgb(1.0, 0.78, 0.46))).with_child(text("Launch", bold(18.0), DARK));
@@ -1436,7 +1632,7 @@ fn live_text(
             Live::Duty => life.0.jobs.iter().map(|j| j.status(&drift.0, life.0.system)).collect::<Vec<_>>().join("\n"),
             Live::Course => match (course.leap, course.to) {
                 (Leap::Charging(t), Some(to)) => format!("Jumping to {} in {:.0}", drift.0.systems[to].name, (4.0 - t).ceil()),
-                (Leap::Tunnel(_), _) => String::new(),
+                (Leap::Tunnel(..), _) => String::new(),
                 (_, Some(to)) => {
                     let goal = course.goal.unwrap_or(to);
                     let far = if goal == to { format!(", {:.1} ly", drift.0.distance(life.0.system, to)) } else { String::new() };
@@ -1665,7 +1861,7 @@ fn scan(
     around.extend(crafts.iter().filter_map(|(t, craft)| Some((Blip::craft(*craft)?, t.translation, far(t)))));
     around.push((Blip::Station, STATION, STATION.distance(me.translation)));
     // Between two systems there is nothing around.
-    if matches!(course.leap, Leap::Tunnel(_)) {
+    if matches!(course.leap, Leap::Tunnel(..)) {
         around.clear();
     }
     around.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
@@ -1733,11 +1929,4 @@ fn skins(mut q: Query<(&Hovered, Has<Pressed>, &Skin, &mut BackgroundColor)>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn credits_are_grouped_in_thousands() {
-        assert_eq!([0, 999, 1_000, 1_234_567, -4_200].map(credits), ["0", "999", "1 000", "1 234 567", "-4 200"]);
-    }
-}
+mod checks;

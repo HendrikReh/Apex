@@ -88,6 +88,25 @@ fn bribe(life: &Career, order: f32) -> Option<(i64, f32)> {
     (fine > 0 && order < 0.75 && life.credits >= sum).then_some((sum, 0.95 - order * 0.9))
 }
 
+/// A departure ends the search under the law of the system being left.
+pub fn evade(state: &mut Traffic, life: &mut Career, order: f32, notes: &mut MessageWriter<Note>, cues: &mut MessageWriter<Cue>) {
+    let (price, alarm) = match state.check {
+        Check::Hailed { .. } => (300, Cue::Deny),
+        Check::Aboard { .. } => (500, Cue::Alarm),
+        _ => return,
+    };
+    state.wanted = order >= LAWLESS;
+    life.crime(price, order);
+    if matches!(state.check, Check::Hailed { .. }) {
+        note(notes, format!("You ran from a patrol. The price on you is {} credits.", life.price));
+    } else {
+        note(notes, "You tore away with wardens in the airlock. They will not forget that.");
+    }
+    state.check = Check::Done;
+    cues.write(Cue::Say(Line::Price));
+    cues.write(alarm);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn patrol(
     time: Res<Time>,
@@ -162,14 +181,9 @@ pub fn patrol(
             let side = me.right().dot(at.translation - me.translation).signum();
             commands.entity(by).insert(Errand { to: me.translation + me.right() * side * 70.0 + Vec3::Y * 12.0, near: 45.0 });
             let left = if speed > STILL && !fight { left - dt } else { left };
-            if left <= 0.0 || matches!(course.leap, Leap::Tunnel(_)) || far > 3200.0 {
-                state.check = Check::Done;
-                state.wanted = order >= LAWLESS;
-                life.0.crime(300, order);
+            if left <= 0.0 || far > 3200.0 {
+                evade(&mut state, &mut life.0, order, &mut notes, &mut cues);
                 release(&mut commands, by, STATION);
-                note(&mut notes, format!("You ran from a patrol. The price on you is {} credits.", life.0.price));
-                cues.write(Cue::Say(Line::Price));
-                cues.write(Cue::Deny);
             } else if speed < STILL && far < BOARD {
                 state.check = Check::Aboard { by, left: SEARCH };
                 note(&mut notes, match bribe(&life.0, order) { Some((sum, _)) => format!("They are aboard. {sum} credits might make them forget what they see. G to try."), None => "They are aboard. Hold still.".to_string() });
@@ -186,13 +200,8 @@ pub fn patrol(
             }
             commands.entity(by).insert(Errand { to: me.translation + me.right() * 70.0, near: 90.0 });
             if speed > STILL * 1.6 {
-                state.check = Check::Done;
-                state.wanted = order >= LAWLESS;
-                life.0.crime(500, order);
+                evade(&mut state, &mut life.0, order, &mut notes, &mut cues);
                 release(&mut commands, by, STATION);
-                note(&mut notes, "You tore away with wardens in the airlock. They will not forget that.");
-                cues.write(Cue::Say(Line::Price));
-                cues.write(Cue::Alarm);
                 return;
             }
             if keys.just_pressed(KeyCode::KeyG) && let Some((sum, chance)) = bribe(&life.0, order) {

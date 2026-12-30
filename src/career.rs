@@ -6,11 +6,23 @@ use crate::{
     market::{CAPTIVES, Counter, GLASS, GOODS, ICE, LAWLESS, Shift, UNSTAMPED, shift},
     work::Job,
 };
-use serde::{Deserialize, Deserializer, Serialize};
-use std::{fs, io, path::PathBuf};
+use serde::{Deserialize, Serialize};
 
-pub const SAVE_VERSION: u32 = 1;
+pub mod disk;
+pub mod store;
+use std::{io, path::PathBuf};
+#[cfg(test)]
+use std::fs;
+
+pub const SAVE_VERSION: u32 = 2;
 pub const SYSTEMS: usize = 240;
+
+/// The destination and cost are fixed when charging finishes. Apply them together at the scene swap.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Jump {
+    to: usize,
+    far: f32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fitting {
@@ -67,18 +79,7 @@ pub struct Record {
     pub freed: u32,
 }
 
-/// Saves from before a good existed have a shorter list. The missing crates were never there.
-fn padded<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default + Copy, const N: usize>(from: D) -> Result<[T; N], D::Error> {
-    let list = Vec::<T>::deserialize(from)?;
-    if list.len() > N {
-        return Err(serde::de::Error::invalid_length(list.len(), &"no more goods than there are"));
-    }
-    let mut out = [T::default(); N];
-    out[..list.len()].copy_from_slice(&list);
-    Ok(out)
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Career {
     pub version: u32,
     pub seed: u64,
@@ -87,10 +88,8 @@ pub struct Career {
     pub day: f32,
     pub fuel: f32,
     pub hull: f32,
-    #[serde(deserialize_with = "padded")]
     pub hold: [u32; GOODS.len()],
     /// Total paid for what is in the hold, per good.
-    #[serde(deserialize_with = "padded")]
     paid: [i64; GOODS.len()],
     fittings: [u8; 6],
     pub shifts: Vec<Shift>,
@@ -408,19 +407,18 @@ impl Career {
         spent
     }
 
-    pub fn can_jump(&self, galaxy: &Galaxy, to: usize) -> Result<f32, Refusal> {
+    pub fn can_jump(&self, galaxy: &Galaxy, to: usize) -> Result<Jump, Refusal> {
         let far = galaxy.distance(self.system, to);
         if to == self.system || far > self.range() {
             Err(Refusal::Range)
         } else if far > self.fuel + 1e-3 {
             Err(Refusal::Fuel)
         } else {
-            Ok(far)
+            Ok(Jump { to, far })
         }
     }
 
-    pub fn jump(&mut self, galaxy: &Galaxy, to: usize) -> Result<(), Refusal> {
-        let far = self.can_jump(galaxy, to)?;
+    pub fn jump(&mut self, Jump { to, far }: Jump) {
         self.fuel = (self.fuel - far).max(0.0);
         self.day += 0.6 + far * 0.12;
         self.system = to;
@@ -428,7 +426,6 @@ impl Career {
         if !self.record.visited.contains(&to) {
             self.record.visited.push(to);
         }
-        Ok(())
     }
 
     // --- saving ---
@@ -438,31 +435,33 @@ impl Career {
         home.join("Library/Application Support/Apex")
     }
 
+    #[cfg(test)]
     pub fn save(&self, folder: &std::path::Path) -> io::Result<()> {
-        fs::create_dir_all(folder)?;
-        // Write beside the old file and swap, so a crash never leaves half a save.
-        let part = folder.join("career.json.part");
-        fs::write(&part, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(part, folder.join("career.json"))
+        store::Writer::open(folder)?.save(self, false)
     }
 
-    /// `None` when there is nothing to continue. A file that cannot be read is set aside, not deleted.
-    pub fn load(folder: &std::path::Path) -> Option<Self> {
-        let path = folder.join("career.json");
-        let text = fs::read(&path).ok()?;
-        match serde_json::from_slice::<Self>(&text) {
-            Ok(c) if c.version == SAVE_VERSION && c.system < SYSTEMS => Some(c),
-            _ => {
-                let _ = fs::rename(&path, folder.join("career.unreadable.json"));
-                None
-            }
+    pub fn load(folder: &std::path::Path) -> io::Result<Self> {
+        disk::decode(&disk::read(&folder.join("career.json"), disk::LIMIT)?)
+    }
+
+}
+
+#[cfg(test)]
+pub(crate) fn scratch(test: impl FnOnce(&std::path::Path)) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    // Parallel tests can see the same clock reading. Only use a directory we created ourselves.
+    let dir = loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("apex-checkpoint-{}-{id}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("could not create test folder: {e}"),
         }
-    }
-
-    /// Ends the career. The last save is kept beside it as a memento.
-    pub fn bury(folder: &std::path::Path) {
-        let _ = fs::rename(folder.join("career.json"), folder.join("career.last.json"));
-    }
+    };
+    test(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(test)]
@@ -480,6 +479,7 @@ mod tests {
     #[test]
     fn saves_from_before_the_visitors_still_load() {
         let mut old = serde_json::to_value(Career::new(3)).unwrap();
+        old["version"] = 1.into();
         let fields = old.as_object_mut().unwrap();
         for new in ["price", "known", "jobs", "taken"] {
             assert!(fields.remove(new).is_some(), "{new}");
@@ -492,7 +492,7 @@ mod tests {
             fields[list].as_array_mut().unwrap().truncate(12);
         }
         fields["hold"][11] = 2.into();
-        let c: Career = serde_json::from_value(old).unwrap();
+        let c = disk::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!((c.price, c.known, c.jobs.len()), (0, [0; 3], 0));
         assert_eq!((c.hold[11], c.loaded()), (2, 2));
     }
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn a_real_save_still_loads() {
         let Some(path) = std::env::var_os("APEX_OLD_SAVE") else { return };
-        let c: Career = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let c = disk::decode(&disk::read(std::path::Path::new(&path), disk::LIMIT).unwrap()).unwrap();
         println!("{} credits, system {}, day {}, {} crates, {}", c.credits, c.system, c.day, c.loaded(), c.rank());
         assert!(c.version == SAVE_VERSION && c.system < SYSTEMS);
     }
@@ -600,7 +600,7 @@ mod tests {
         (c.credits, c.fuel, c.hull) = (0, 0.0, 0.3);
         assert_eq!(c.service(), 0);
         let to = g.in_range(c.system, c.fuel)[0];
-        c.jump(&g, to).unwrap();
+        c.jump(c.can_jump(&g, to).unwrap());
         assert_eq!((c.system, c.record.jumps), (to, 1));
     }
 
@@ -615,6 +615,21 @@ mod tests {
     }
 
     #[test]
+    fn compatibility_historical_cargo_and_job_identities() {
+        let early = disk::decode(include_bytes!("../tests/fixtures/early-v1.json")).unwrap();
+        let full = disk::decode(include_bytes!("../tests/fixtures/apex-0.1.0.json")).unwrap();
+        assert_eq!(GOODS.each_ref().map(|g| g.name), ["Cistern ice", "Kelp flour", "Vat protein", "Loomcloth", "Raw ore", "Hull plate", "Reactor salt", "Servo sets", "Field medicine", "Ship's brandy", "Memory glass", "Unstamped crates", "Hushdust", "Stolen lances", "Captives"]);
+        assert_eq!((early.seed, early.system, early.credits, early.loaded(), early.paid[11]), (1984, 1, 3467, 5, 955));
+        assert_eq!((early.hold[11], early.hold[12], early.jobs.len()), (2, 0, 0));
+        assert_eq!((full.seed, full.system, full.credits, full.price), (37, 54, 18275, 675));
+        assert_eq!(&full.hold[11..], &[2, 1, 2, 2]);
+        assert_eq!(&full.paid[11..], &[955, 375, 1510, 0]);
+        assert_eq!(full.jobs.iter().map(|j| (j.id, j.place())).collect::<Vec<_>>(), [(63, 3), (72, 176)]);
+        assert_eq!(full.record.visited, [0, 3, 54]);
+        assert_eq!(full.known, [1, 0, 2]);
+    }
+
+    #[test]
     fn a_career_survives_a_round_trip() {
         let dir = scratch("round");
         let mut c = Career::new(99);
@@ -622,18 +637,18 @@ mod tests {
         c.save(&dir).unwrap();
         let back = Career::load(&dir).unwrap();
         assert_eq!((back.credits, back.hold, back.seed), (c.credits, c.hold, c.seed));
-        Career::bury(&dir);
-        assert!(Career::load(&dir).is_none());
+        store::Writer::open(&dir).unwrap().retire().unwrap();
+        assert_eq!(Career::load(&dir).unwrap_err().kind(), io::ErrorKind::NotFound);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_damaged_save_is_set_aside_not_lost() {
+    fn a_damaged_save_is_never_changed_by_inspection() {
         let dir = scratch("damaged");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("career.json"), b"{ not json").unwrap();
-        assert!(Career::load(&dir).is_none());
-        assert_eq!(fs::read(dir.join("career.unreadable.json")).unwrap(), b"{ not json");
+        assert_eq!(Career::load(&dir).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(dir.join("career.json")).unwrap(), b"{ not json");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -158,7 +158,7 @@ fn beds(
 ) {
     let calm = quiet.0 || paused.is_paused();
     let (drive, pitch) = match player.single() {
-        _ if matches!(course.leap, Leap::Tunnel(_)) => (0.10, 1.5),
+        _ if matches!(course.leap, Leap::Tunnel(..)) => (0.10, 1.5),
         Ok(s) if s.boost => (0.62, 1.42),
         Ok(s) if s.drift => (0.10, 0.75),
         Ok(s) => (0.14 + 0.30 * s.throttle, 0.78 + 0.42 * s.throttle),
@@ -206,7 +206,7 @@ fn notice(
         *watch = Watch::default();
         return;
     };
-    if matches!(course.leap, Leap::Tunnel(_)) {
+    if matches!(course.leap, Leap::Tunnel(..)) {
         watch.flee();
     }
     if time.is_paused() || ship.hull <= 0.0 {

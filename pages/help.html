@@ -27,12 +27,15 @@
     <p>In menus, at the station and on the chart:</p>
     <table><tbody><tr><th scope="row">D-pad</th><td>Move</td></tr><tr><th scope="row">Cross, Circle</th><td>Select, back</td></tr><tr><th scope="row">L1, R1</th><td>Page before, next page; on the chart the whole Drift</td></tr></tbody></table>
     <p>It shakes when the ship is hit, and the triggers push back. You can turn both off under Controls in the settings, where you also find the speed of the stick. Near an enemy in your sights the stick gets calmer, which makes aiming easier. The light bar is teal while your shield holds, amber without it and red when the hull is going. If the connection breaks in flight, the game pauses.</p>
+    <h2>What pauses the ship?</h2>
+    <p>Opening the chart or a menu, switching away from Apex or losing the controller pauses flight. Release the fire control before firing again after a menu.</p>
     <h2>What does the radar show?</h2>
     <p>Your ship is in the middle, and up is straight ahead. Red triangles shoot at you. Teal dots are peaceful ships, the teal diamond is the station, amber boxes are crates, grey dots are satellites and wrecks. White rings answer no hail. The stalk on a mark shows how far above or below you it is. The radar reaches 5,000 metres and closes in to 1,500 when somebody is after you. Enemies and the station stay on the rim when they are farther away. It has no names, for those press T. It leaves out rocks, and it does not know everything.</p>
     <h2>How do I dock?</h2>
     <p>Fly down the lane of green lamps with the nose towards the station, slower than 45. Drift into the open arms and the cradle clamps on. If you would rather not, stations sell a berthing pilot for 1,500 credits.</p>
     <h2>I cannot jump</h2>
     <p>You need a course, enough fuel, and some distance from the station. The game tells you which one is missing. A course may take several jumps: the top of the screen counts them, and the next stop is set when you arrive. “Low on fuel” means that it does not reach for the next one.</p>
+    <p>Press J again while charging to cancel without spending fuel. Jumping away from a patrol counts as running under the law of the system you leave. Shots stay behind.</p>
     <h2>My lances stopped firing</h2>
     <p>They got too hot. The words above the bars count the seconds until they work again. Fire in short bursts, or buy a better radiator. The same place tells you when the shield is down, when it is charging again, and when the hull is failing.</p>
     <h2>Who is talking to me?</h2>
@@ -47,8 +50,17 @@
     <p>Everything the market shows in red. Well guarded stations do not sell it, but they have the buyers who pay most. Captives are only traded where there is no law at all. People you pick up from a wreck are no crime. Bring them to a station with wardens and set them free, which also lowers a price on your head.</p>
     <h2>There is a price on me</h2>
     <p>Wardens attack you for the rest of your visit, and from 400 credits on headhunters may turn up. Buy the writ back at a station, or berth while wanted, which means your hold is searched and the price is taken from your purse. From 2,000 credits you are an outlaw: raiders take you for one of their own, and wardens in orderly systems shoot on sight.</p>
+    <h2>Can I fly more than one career?</h2>
+    <p>Yes. “Continue” takes you back to the pilot you last flew. Choose “Careers” to switch pilots or read a retired pilot’s record. “New career” gives you a ship at the station. “Duplicate career” at a station makes a separate copy. You stay in the original ship.</p>
+    <p>“First flight” saves a new pilot when you first berth, even if you come home early. If you have flown before, you can choose “Training” instead. Training ends when you leave. Even a berth or a trade saves nothing.</p>
+    <p>In “Careers”, choose “Rename” and type a name with the keyboard. Backspace erases a letter. Names can repeat, so check the pilot number. “Delete” removes the pilot and all their backups. Return defaults to cancelling.</p>
     <h2>Where is my progress saved?</h2>
-    <p>Each time you berth or trade. If you lose the ship, you can go back to your last berth. The file is in <code>~/Library/Application Support/Apex</code>.</p>
+    <p>Each pilot has a folder under <code>~/Library/Application Support/Apex/careers</code>. Apex imports older careers once and leaves the originals in place. Each pilot keeps a difficulty. Your last choice sets the next pilot’s level. Sound, display and controls are shared.</p>
+    <p>Apex saves when you berth, trade, change jobs or fittings, launch or quit at a station. Lose the ship or quit in flight and you lose progress since the last berth.</p>
+    <p>“Recover” in “Careers” restores the latest readable backup. Return defaults to cancelling. Apex keeps up to three earlier checkpoints and a separate copy of an imported save. Trades less than 30 seconds apart share one backup. If a pilot is open in another copy of Apex, close it there first.</p>
+    <p>If saving fails, check the disk and choose “Retry”. The game keeps your trade and tries only the save again. “Quit without saving” loses changes since the last successful save. If retirement fails, retry or keep playing.</p>
+    <h2 id="test-flights">Do test flights change my career?</h2>
+    <p>Developer views run with their own settings and leave your career alone. The same goes for the frame meter.</p>
     <h2>How does it end?</h2>
     <p>When you say so. Trading, raiders, jumps and new systems raise your rank, from Unlisted to Apex. From the top you may retire, which closes that career for good.</p>
     <h2>What can I change?</h2>

@@ -5,7 +5,7 @@ use bevy::{gltf::GltfMaterialName, input::mouse::AccumulatedMouseMotion, prelude
 use crate::{
     adrift::{self, ARRIVAL},
     effects::{Ball, Blast, Flame, explode, lathe, ripple},
-    career::{Career, Fitting, Refusal},
+    career::{Career, Fitting, Jump, Refusal},
     duty::{self, Check, Down, Errand, Quarry, Ward},
     flight::{self, BURR, Berth, COIL, DRAYMAN, Foe, Handling, LANE, LANTERN, MOTH, Mind, Motion, RAMPART, REEDS, SALTWING, SHARD, SNARE, Stick},
     folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
@@ -111,7 +111,7 @@ pub enum Leap {
     #[default]
     Idle,
     Charging(f32),
-    Tunnel(f32),
+    Tunnel(f32, Jump),
 }
 
 #[derive(Resource, Default)]
@@ -277,6 +277,7 @@ pub enum Deed {
 }
 
 #[derive(Resource)]
+#[cfg_attr(test, derive(Default))]
 pub struct Sparks {
     bolt: Handle<Mesh>,
     ours: Handle<StandardMaterial>,
@@ -292,6 +293,13 @@ pub struct Sparks {
     amber: Handle<Flame>,
 }
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FlightStep;
+
+pub fn outside_tunnel(course: Res<Course>) -> bool {
+    !matches!(course.leap, Leap::Tunnel(..))
+}
+
 pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
@@ -304,17 +312,23 @@ impl Plugin for PlayPlugin {
             .add_message::<Cue>()
             .add_message::<Note>()
             .add_message::<Deed>()
+            .configure_sets(Update, FlightStep.after(crate::ui::Controls).run_if(in_state(Screen::Flight)).run_if(crate::ui::uncovered))
             .add_systems(Startup, load_sparks)
             .add_systems(OnEnter(Screen::Flight), launch)
             .add_systems(OnExit(Screen::Flight), clear_flight)
             .add_systems(
                 Update,
                 (
-                    (player_input, visitors, pilots, fly, bump, guns, shots, tend_ships, reap).chain(),
-                    ((pods, scraps), (traffic, duty::muster_up, duty::toughen, duty::convoy, duty::settle).chain(), (duty::patrol, jettison, deals, duty::rob).chain(), study, berthing, leap, chase_camera).chain(),
+                    (
+                        (player_input, visitors, pilots, fly, bump, guns, shots, tend_ships, reap).chain(),
+                        ((pods, scraps), (traffic, duty::convoy, duty::settle).chain(), (duty::patrol, jettison, deals, duty::rob).chain(), study, berthing).chain(),
+                    ).chain().run_if(outside_tunnel),
+                    leap.run_if(|next: Res<NextState<Screen>>| matches!(*next, NextState::Unchanged)),
+                    (duty::muster_up, duty::toughen).chain().run_if(outside_tunnel),
+                    chase_camera,
                 )
                     .chain()
-                    .run_if(in_state(Screen::Flight)),
+                    .in_set(FlightStep),
             )
             .add_systems(Update, (plumes, nozzles, sparks));
     }
@@ -465,7 +479,8 @@ fn fresh_traffic(life: &Career, drift: &Drift, calm: bool) -> Traffic {
     Traffic { raid_in: rng.range(9.0, 24.0), hauler_in: rng.range(1.0, 5.0), rng, calm, hunter_in, smuggler_in, muster_in, visitor_in, wanted: life.outlaw() && system.order > 0.45, kin: life.outlaw(), ..default() }
 }
 
-fn clear_flight(mut commands: Commands, gone: Query<Entity, Or<(With<Ship>, With<Shot>, With<Pod>, With<Scrap>)>>) {
+fn clear_flight(mut course: ResMut<Course>, mut commands: Commands, gone: Query<Entity, Or<(With<Ship>, With<Shot>, With<Pod>, With<Scrap>)>>) {
+    course.leap = Leap::Idle;
     for e in &gone {
         commands.entity(e).despawn();
     }
@@ -531,7 +546,7 @@ fn player_input(
         strafe: Vec2::new(axis(&[KeyQ], &[KeyE]), axis(&[KeyF], &[KeyR])),
         boost: keys.any_pressed([ShiftLeft, ShiftRight]),
         drift: keys.pressed(Space),
-        fire: buttons.pressed(MouseButton::Left) || keys.pressed(ControlLeft) || keys.pressed(Enter) && !ring.held,
+        fire: !ring.held && (buttons.pressed(MouseButton::Left) || keys.pressed(ControlLeft) || keys.pressed(Enter)),
     };
 
     if keys.just_pressed(KeyT) || buttons.just_pressed(MouseButton::Right) {
@@ -614,10 +629,7 @@ fn pilots(time: Res<Time>, traffic: Res<Traffic>, mut ships: Query<(Entity, &Tra
     }
 }
 
-fn fly(time: Res<Time>, course: Res<Course>, mut ships: Query<(&mut Transform, &mut Motion, &Stick, &Handling, Has<Player>)>) {
-    if matches!(course.leap, Leap::Tunnel(_)) {
-        return;
-    }
+fn fly(time: Res<Time>, mut ships: Query<(&mut Transform, &mut Motion, &Stick, &Handling, Has<Player>)>) {
     for (mut at, mut motion, stick, hull, _) in &mut ships {
         flight::advance(&mut at, &mut motion, stick, hull, time.delta_secs());
     }
@@ -1367,9 +1379,11 @@ fn leap(
                 course.leap = Leap::Idle;
                 return;
             };
-            match life.0.jump(&drift.0, to) {
-                Ok(()) => {
-                    course.leap = Leap::Tunnel(0.0);
+            match life.0.can_jump(&drift.0, to) {
+                Ok(jump) => {
+                    let order = drift.0.systems[life.0.system].order;
+                    duty::evade(&mut state, &mut life.0, order, &mut notes, &mut cues);
+                    course.leap = Leap::Tunnel(0.0, jump);
                     cues.write(Cue::Leap);
                 }
                 Err(why) => {
@@ -1378,9 +1392,11 @@ fn leap(
                 }
             }
         }
-        Leap::Tunnel(t) if t + dt < JUMP_TUNNEL => {
+        Leap::Tunnel(t, jump) => {
             // The old system is swapped for the new one while the tunnel hides it.
             if t < JUMP_TUNNEL * 0.5 && t + dt >= JUMP_TUNNEL * 0.5 {
+                life.0.jump(jump);
+                *state = fresh_traffic(&life.0, &drift, state.calm);
                 arrivals.write(Arrive(life.0.system));
                 let from = STATION + ARRIVAL;
                 *at = Transform::from_translation(from).looking_at(STATION + LANE, Vec3::Y);
@@ -1389,13 +1405,13 @@ fn leap(
                 *camera.0 = *at * Transform::from_xyz(0.0, 4.0, 17.0);
                 target.0 = None;
             }
-            course.leap = Leap::Tunnel(t + dt);
-        }
-        Leap::Tunnel(_) => {
+            if t + dt < JUMP_TUNNEL {
+                course.leap = Leap::Tunnel(t + dt, jump);
+                return;
+            }
             course.leap = Leap::Idle;
             let goal = course.goal;
             course.plot(&drift.0, life.0.system, goal, life.0.range());
-            *state = fresh_traffic(&life.0, &drift, state.calm);
             let s = &drift.0.systems[life.0.system];
             note(&mut notes, format!("{}. {}, {}.", s.name, s.trade.label(), s.order_label().to_lowercase()));
             cues.write(Cue::Say(Line::Arrive));
@@ -1450,7 +1466,7 @@ fn chase_camera(
     if let Projection::Perspective(p) = &mut **lens {
         let stretch = match course.leap {
             Leap::Charging(t) => -0.10 * (t / JUMP_CHARGE).powi(2),
-            Leap::Tunnel(t) => 0.75 * (1.0 - t / JUMP_TUNNEL),
+            Leap::Tunnel(t, _) => 0.75 * (1.0 - t / JUMP_TUNNEL),
             _ => 0.0,
         };
         let want = FOV + rush * 0.16 + if stick.boost { 0.09 } else { 0.0 } + stretch;
@@ -1539,6 +1555,9 @@ fn sparks(time: Res<Time>, mut commands: Commands, mut all: Query<(Entity, &mut 
         at.scale = Vec3::new(left, left, (0.25 + s.velocity.length() * 0.012) * s.size) * left.sqrt();
     }
 }
+
+#[cfg(test)]
+mod checks;
 
 #[cfg(test)]
 mod tests {

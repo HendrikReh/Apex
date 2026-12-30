@@ -1,4 +1,4 @@
-//! What the player has set: picture, sound, controls and difficulty. Kept between runs, apart from any career.
+//! Display, sound and controls are shared. The saved difficulty seeds the next pilot.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -181,21 +181,24 @@ impl Settings {
     }
 
     pub fn load(folder: &Path) -> Self {
-        let read: Option<Self> = std::fs::read(folder.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        let mut s = read.unwrap_or_default();
+        let read: Option<Self> = crate::career::disk::read(&folder.join("settings.json"), 64 * 1024).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        read.unwrap_or_default().checked()
+    }
+
+    pub fn checked(mut self) -> Self {
         // The file can be edited by hand. Nothing in it may keep the game from starting.
-        s.effects_volume = s.effects_volume.min(LOUDEST);
-        s.music_volume = s.music_volume.min(LOUDEST);
+        self.effects_volume = self.effects_volume.min(LOUDEST);
+        self.music_volume = self.music_volume.min(LOUDEST);
         // Silence is a voice of its own.
-        s.speaker_volume = s.speaker_volume.clamp(1, LOUDEST);
-        s.mouse_speed = s.mouse_speed.clamp(1, SWIFTEST);
-        s.stick_speed = s.stick_speed.clamp(1, SWIFTEST);
-        s.resolution = s.resolution.filter(|r| r.x >= 640 && r.y >= 360 && r.x <= 8192 && r.y <= 8192);
-        s
+        self.speaker_volume = self.speaker_volume.clamp(1, LOUDEST);
+        self.mouse_speed = self.mouse_speed.clamp(1, SWIFTEST);
+        self.stick_speed = self.stick_speed.clamp(1, SWIFTEST);
+        self.resolution = self.resolution.filter(|r| r.x >= 640 && r.y >= 360 && r.x <= 8192 && r.y <= 8192);
+        self
     }
     pub fn save(&self, folder: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(folder)?;
-        std::fs::write(folder.join("settings.json"), serde_json::to_vec_pretty(self)?)
+        let _guard = crate::career::store::lock(folder)?;
+        crate::career::store::replace(folder, "settings.json", &serde_json::to_vec_pretty(self)?)
     }
 
     /// For a bug report: whatever changes how the game draws or plays.
