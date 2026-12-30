@@ -7,6 +7,8 @@ use std::{collections::HashSet, io::{ErrorKind, Read}, path::Path};
 pub const LIMIT: u64 = 2 * 1024 * 1024;
 const MONEY: i64 = 1_000_000_000_000;
 const DAYS: f32 = 10_000_000.0;
+/// A whole hull, with room for what repairs in earlier builds rounded up.
+const WHOLE: f32 = 1.00001;
 
 pub fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, reason)
@@ -87,7 +89,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Career> {
     let version = version(bytes)?;
     let s: Snapshot = serde_json::from_slice(bytes).map_err(|_| invalid("invalid career fields"))?;
     if s.system >= SYSTEMS || s.fittings.iter().zip(Fitting::ALL).any(|(&n, f)| n > f.tiers())
-        || !(0.0..=DAYS).contains(&s.day) || !(0.0..=1.0).contains(&s.hull)
+        || !(0.0..=DAYS).contains(&s.day) || !(0.0..=WHOLE).contains(&s.hull)
         || !(0.0..=BASE_RANGE + 2.0 * s.fittings[Fitting::Drive as usize] as f32 + 0.001).contains(&s.fuel)
         || !(0..=MONEY).contains(&s.credits) || !(0..=MONEY).contains(&s.price) || s.known.iter().any(|&v| v > 3)
     {
@@ -125,7 +127,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Career> {
     hold[..n].copy_from_slice(&s.hold);
     paid[..n].copy_from_slice(&s.paid);
     Ok(Career {
-        version: SAVE_VERSION, seed: s.seed, credits: s.credits, system: s.system, day: s.day, fuel: s.fuel, hull: s.hull,
+        version: SAVE_VERSION, seed: s.seed, credits: s.credits, system: s.system, day: s.day, fuel: s.fuel, hull: s.hull.min(1.0),
         hold, paid, fittings: s.fittings, shifts: s.shifts, record: s.record, trained: s.trained, price: s.price,
         known: s.known, jobs: s.jobs, taken: s.taken,
     })
@@ -158,6 +160,16 @@ mod compatibility {
                 assert_eq!(raw, serde_json::from_slice::<Value>(&two).unwrap());
             }
         }
+    }
+
+    /// Earlier builds wrote what a repair had rounded up.
+    #[test]
+    fn a_hull_rounded_up_by_an_earlier_build_still_loads() {
+        let mut raw: Value = serde_json::from_slice(include_bytes!("../../tests/fixtures/early-v1.json")).unwrap();
+        raw["hull"] = json!(1.0f32 + f32::EPSILON);
+        let c = decode(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert_eq!(c.hull, 1.0);
+        assert!(encode(&c).is_ok());
     }
 
     #[test]

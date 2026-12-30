@@ -398,7 +398,8 @@ impl Career {
         }
         if hull > 0 {
             let pay = hull.min(self.credits - spent);
-            self.hull += (1.0 - self.hull) * pay as f32 / hull as f32;
+            // Rounding can end a hair above whole, and `disk::decode` refuses that.
+            self.hull = (self.hull + (1.0 - self.hull) * pay as f32 / hull as f32).min(1.0);
             spent += pay;
         }
         self.credits -= spent;
@@ -602,6 +603,20 @@ mod tests {
         let to = g.in_range(c.system, c.fuel)[0];
         c.jump(c.can_jump(&g, to).unwrap());
         assert_eq!((c.system, c.record.jumps), (to, 1));
+    }
+
+    /// Rounding once left the hull a hair above whole. Such a career could not be written any more.
+    #[test]
+    fn every_repair_leaves_a_career_that_can_be_saved() {
+        for i in 0..=20_000 {
+            for credits in [150, 5_000] {
+                let mut c = Career::new(1);
+                (c.credits, c.fuel, c.hull) = (credits, BASE_RANGE * 0.4, 0.05 + 0.95 * i as f32 / 20_000.0);
+                let from = c.hull;
+                c.service();
+                assert!((from..=1.0).contains(&c.hull) && disk::encode(&c).is_ok(), "{from} became {}", c.hull);
+            }
+        }
     }
 
     #[test]
