@@ -85,9 +85,9 @@ The ship's computer says the most important things out loud: trouble with the sh
 how the jump and the approach are going. Settings has two voices for it, The Twins and The Many, or none. Everything that
 matters is on the display as well.
 
-A PS5 controller can fly the ship. The chart, the station and the menus stay on the keyboard, so keep it within reach.
+A PS5 controller can do all of this except G and C, from the start screen to the station.
 
-| Controller | Does |
+| Controller | Does in flight |
 | --- | --- |
 | Left stick | Turn |
 | Right stick | Throttle up and down, roll sideways |
@@ -96,11 +96,19 @@ A PS5 controller can fly the ship. The chart, the station and the menus stay on 
 | D-pad | Slide sideways, up and down |
 | Cross, Circle | Jump, stop |
 | Triangle, Square | Berthing pilot, cockpit view |
+| Touchpad, pressed | Star chart |
 | Options | Pause |
+
+| Controller | Does in menus, at the station and on the chart |
+| --- | --- |
+| D-pad | Move |
+| Cross, Circle | Select, back |
+| L1, R1 | Page before, next page; on the chart the whole Drift |
 
 Connect it by cable or Bluetooth, before or during the game. It shakes when the ship is hit, the triggers push back, and the
 light bar turns from teal to amber to red as shield and hull go. Hints and lessons name its buttons while you fly with it.
-Other controllers that macOS knows should fly as well, but the hints use the names on a PS5 controller.
+Other controllers that macOS knows should work as well, but the hints use the names on a PS5 controller. Without a touchpad,
+the small button on the left opens the chart.
 
 Settings has the resolution, with the sizes of Apple displays from 14 to 32 inches and of 34 and 38 inch ultrawides,
 full screen, separate volumes for effects, music and the ship's computer, its voice, speed and direction of mouse and stick, vibration, and three levels
@@ -125,7 +133,7 @@ The game saves each time you berth or trade, in `~/Library/Application Support/A
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
 | `src/ui.rs`, `src/about.rs` | Every screen and dialog |
-| `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus on the keyboard |
+| `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus without a mouse |
 | `src/sound.rs` | Effects placed in space, music that follows the danger, and the voice of the ship |
 | `src/voice.rs` | What the ship's computer says, what is more important, and how long it waits before it says it again |
 | `src/dev.rs` | Test pictures, films and automatic flights |
@@ -169,10 +177,10 @@ The game can also look at itself without opening a window. This saves a picture 
 APEX_VIEW=ui-fight APEX_SHOTS=4.5 cargo run --release
 ```
 
-`APEX_VIEW=ui-learn` goes through all ten lessons, `ui-pad` does the same with a made-up controller, `ui-tour` buys,
-launches, jumps, docks and sells, and `ui-board`, `ui-escort`, `ui-bounty`, `ui-rob` and `ui-wreck` play out a boarding,
-an escort, a bounty, a robbery and a salvage. All options are listed at the top of `src/dev.rs`. These runs never touch
-your saved career.
+`APEX_VIEW=ui-learn` goes through all ten lessons, `ui-pad` does the same with a made-up controller and `ui-keys` with
+the menus on the keyboard, `ui-tour` buys, launches, jumps, docks and sells, and `ui-board`, `ui-escort`, `ui-bounty`,
+`ui-rob` and `ui-wreck` play out a boarding, an escort, a bounty, a robbery and a salvage. All options are listed at the
+top of `src/dev.rs`. These runs never touch your saved career.
 
 ## Licence
 

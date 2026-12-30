@@ -31,6 +31,8 @@ Saved careers from 0.1.0 still load.
   whirls in the clouds, and moons. In some skies hangs the shell of a dead star.
 - **PS5 controller.** It flies the ship, with vibration, triggers that push back and a light bar that shows how the ship is.
   Hints and lessons name its buttons, and aiming is calmer near the mark. If it loses contact in flight, the game pauses.
+  It also works the start screen, the station, the chart and all menus: D-pad to move, Cross to select, Circle to go back,
+  L1 and R1 to turn pages. In flight, pressing the touchpad opens the chart.
 - **Radar.** A disc at the bottom shows ships, the station, crates, satellites and wrecks around you, and whether they are
   above or below. In a fight it closes in by itself. Every kind of mark has its own shape as well as its own colour.
 - **Warnings in plain words.** Lances too hot, with the seconds left, shield down, shield charging, hull failing and low on

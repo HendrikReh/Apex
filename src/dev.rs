@@ -8,7 +8,7 @@
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
 //!                          ui-raid (three raiders at once, by the real way in), ui-hired (flies out and calls the berthing pilot),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would),
-//!                          ui-pad (the same with a made-up controller, and the menus on the keyboard)
+//!                          ui-pad (the same with a made-up controller, menus included), ui-keys (the same with the menus on the keyboard)
 //!   APEX_SYSTEM=12         which system to look at it in
 //!                          (for ui-tour the kind of station to visit, 0 to 6; for ui-come the kind of visitor, 0 to 2)
 //!
@@ -44,7 +44,7 @@ use crate::{
     settings::{Set, Speaker},
     sky::Place,
     tutor::Tutor,
-    pad::{Knob, Pad, Reading},
+    pad::{Knob, Pad, Reading, keys_of},
     ui::{Desk, Do, Front, Sheet, Tab},
 };
 
@@ -288,7 +288,7 @@ pub fn walk(
             // Listens to the other voices, then switches them off.
             ("ui-sound", 5) => { out.write(Do::Set(Set::Speaker(Speaker::Many))); }
             ("ui-sound", 10) => { out.write(Do::Set(Set::Speaker(Speaker::Off))); }
-            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad", _) => {}
+            ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad" | "ui-keys", _) => {}
             (_, 0) => { out.write(Do::BeginAnyway); }
             ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
             ("ui-yard", 1) => {
@@ -529,7 +529,7 @@ pub fn walk(
     }
 }
 
-/// Goes through the first flight on the keyboard. Runs right after Bevy has read the real one.
+/// Goes through the first flight, on the keyboard or with a made-up controller. Runs right after Bevy has read the real keys.
 #[allow(clippy::too_many_arguments)]
 pub fn learn(
     time: Res<Time<Real>>,
@@ -551,17 +551,18 @@ pub fn learn(
 ) {
     use KeyCode::*;
     let gamepad = dev.view.as_deref() == Some("ui-pad");
+    let typist = dev.view.as_deref() == Some("ui-keys");
     if gamepad || dev.pad {
         pad.sim = Some(Reading::default());
     }
-    if gamepad {
-        for key in [ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Enter, Tab, Escape, KeyM] {
+    if typist {
+        for key in [ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Enter, Tab, ShiftLeft, Escape, KeyM] {
             keys.release(key);
         }
     }
     // The other scenes only ever need one key, at the right moment.
     let press = match dev.view.as_deref() {
-        Some("ui-learn" | "ui-pad") => None,
+        Some("ui-learn" | "ui-pad" | "ui-keys") => None,
         Some("ui-rob") if traffic.hinted => Some(KeyG),
         Some("ui-bribe") if matches!(traffic.check, Check::Aboard { left, .. } if left < 4.0) => Some(KeyG),
         Some("ui-dump") if matches!(traffic.check, Check::Hailed { .. }) => Some(KeyC),
@@ -590,27 +591,41 @@ pub fn learn(
     }
     let me = player.single().ok();
     let stick = Reading::sticks;
-    let mut tap = |keys: &mut ButtonInput<KeyCode>, list: &[KeyCode]| {
-        if let Some(key) = list.get(*taps) {
-            keys.press(*key);
+    // One button of the list after the other, or the keys that do the same. On the keyboard the ring first has to be
+    // called, before the button with this number.
+    let mut tap = |keys: &mut ButtonInput<KeyCode>, pad: &mut Pad, call: usize, list: &[Knob]| {
+        let mut list = list.to_vec();
+        if typist {
+            list.insert(call, Knob::Down);
+        }
+        if let Some(knob) = list.get(*taps) {
+            if typist {
+                keys_of(*knob, false).iter().for_each(|key| keys.press(*key));
+            } else {
+                pad.sim = Some(Reading::default().hold(*knob, true));
+            }
         }
         *taps += 1;
         *wait = now + 0.5;
     };
+    let menus = gamepad || typist;
     match (tutor.step, me) {
-        // To the settings, a page on to pick the other voice, another page to go one step faster, back, and into the first flight.
-        (None, _) if gamepad && !tutor.passed => tap(&mut keys, &[ArrowDown, ArrowDown, ArrowDown, Enter, Tab, ArrowDown, ArrowDown, ArrowDown, ArrowRight, Enter, Tab, ArrowDown, ArrowRight, Escape, Enter]),
+        // To the settings, a page on to pick the other voice, two more and one back to go one step faster, back, and into the first flight.
+        (None, _) if menus && !tutor.passed => {
+            use Knob::*;
+            tap(&mut keys, &mut pad, 0, &[Down, Down, Cross, R1, Down, Down, Down, Right, Cross, R1, R1, L1, Down, Right, Circle, Cross]);
+        }
         (Some(0), _) if gamepad => pad.sim = Some(stick(Vec2::NEG_X, Vec2::ZERO)),
         (Some(1), _) if gamepad => pad.sim = Some(stick(Vec2::ZERO, Vec2::Y)),
         (Some(2), _) if gamepad => pad.sim = Some(Reading::default().hold(Knob::L2, true)),
         (Some(3), _) if gamepad => pad.sim = Some(stick(Vec2::Y, Vec2::ZERO).hold(Knob::L1, true)),
-        (Some(6), _) if gamepad => tap(&mut keys, &[KeyM, ArrowRight, ArrowRight, Enter]),
+        (Some(6), _) if menus => tap(&mut keys, &mut pad, 1, &[Knob::Touchpad, Knob::Right, Knob::Cross]),
         (Some(7), Some((me, _))) if gamepad => {
             let clear = me.translation.length() > 720.0;
             hands.auto = (course.leap == Leap::Idle && !clear).then(|| Stick { throttle: 1.0, ..default() });
             pad.sim = Some(Reading::default().hold(Knob::Cross, course.to.is_some() && course.leap == Leap::Idle && clear));
         }
-        (Some(9), _) if gamepad => tap(&mut keys, &[ArrowDown, ArrowDown, Enter]),
+        (Some(9), _) if menus => tap(&mut keys, &mut pad, 0, &[Knob::Down, Knob::Cross]),
         (Some(0), _) => keys.press(ArrowLeft),
         (Some(1), _) => keys.press(KeyW),
         (Some(2), _) => keys.press(ShiftLeft),

@@ -13,7 +13,7 @@ pub struct Lesson {
     pub title: &'static str,
     pub text: &'static str,
     pub keys: &'static str,
-    /// The same with a controller in hand. What it cannot do stays with the keyboard.
+    /// The same with a controller in hand.
     pub pad: &'static str,
 }
 
@@ -28,7 +28,7 @@ pub const LESSONS: [Lesson; 10] = [
     lesson("Drift", "Cut the flight assist at speed and turn. You keep sliding the way you were going.", "Hold Space while turning", "Hold L1 while turning"),
     lesson("Shoot the drone", "A practice drone is ahead. Target it, then put the crosshair on the small ring that leads it.", "T target, left mouse button or Return to fire", "R1 target, R2 fire"),
     lesson("Pick up the crate", "Wrecks leave cargo behind. Fly close to one and the scoop will draw it in. The shape tells you what is inside.", "Crates show as small diamonds", "Crates show as small diamonds"),
-    lesson("Plot a course", "Open the chart, pick a system inside the circle and set the course.", "M, then the mouse, or arrow keys and Return", "On the keyboard: M, then arrow keys and Return"),
+    lesson("Plot a course", "Open the chart, pick a system inside the circle and set the course.", "M, then the mouse, or arrow keys and Return", "Press the touchpad, then D-pad and Cross"),
     lesson("Jump", "Get clear of the station, then charge the drive. It takes a few seconds.", "J", "Cross"),
     lesson("Berth", "Fly down the lane of green lamps, nose towards the station, slower than 45. Drift into the cradle and it will clamp on.", "Aim for the open arms", "Aim for the open arms. The D-pad slides the ship."),
     lesson("Trade", "Sell what you scooped, or buy something this place makes. Prices differ from system to system, and that is your living.", "Market", "Market"),

@@ -552,7 +552,7 @@ fn player_input(
                 note(&mut notes, "Jump called off.");
             }
             (Leap::Idle, None) => {
-                note(&mut notes, "No course set. Open the chart with M.");
+                note(&mut notes, if pad.flying { "No course set. The touchpad opens the chart." } else { "No course set. Open the chart with M." });
                 cues.write(Cue::Deny);
             }
             (Leap::Idle, Some(to)) => match life.0.can_jump(&drift.0, to) {

@@ -75,8 +75,8 @@ PYTHON_WITH_KOKORO tools/make_voice.py MODEL_FOLDER twins hull_failing
    ```
 
    The first must log `lesson None … passed true`, the second `Berthed` and then `Traded`. `ui-pad` with `APEX_SHOTS=110`
-   goes through the same lessons with a made-up controller and works the menus with the keyboard, and must pass as well. `ui-wreck` with
-   `APEX_SHOTS=60` must scoop at least one crate.
+   goes through the same lessons and the menus with a made-up controller, `ui-keys` does it with the keyboard, and both must pass as
+   well. `ui-wreck` with `APEX_SHOTS=60` must scoop at least one crate.
 4. All views and variables are listed at the top of `src/dev.rs`. A new situation in the game deserves a view of its own.
 
 ## How the code is built
@@ -86,9 +86,10 @@ PYTHON_WITH_KOKORO tools/make_voice.py MODEL_FOLDER twins hull_failing
   shows them. Put a new rule where a test can reach it without starting the game.
 - **One picture inside another.** The 3D scene is drawn to an image of its own size, and a second camera shows it under the
   interface (`src/picture.rs`). A governor shrinks that image to hold 60 frames per second.
-- **Controller and keyboard.** The PS5 controller only flies. Its buttons press the keys that do the same (`KEYS` in
-  `src/pad.rs`), so a rule only has to know the key. Everything else must work with arrow keys and Return, which move by the
-  place of the buttons on the screen (`src/menu.rs`). A hint that names a flying key needs the controller's button too.
+- **Controller and keyboard.** The buttons of the PS5 controller press the keys that do the same, `KEYS` at the helm and
+  `MENU` everywhere else (`src/pad.rs`), so a rule only has to know the key. A button held while the two change places counts
+  again once it was let go. Every menu must work with arrow keys and Return, which move by the place of the buttons on the
+  screen (`src/menu.rs`), and then works with the controller too. A hint that names a flying key needs the controller's button.
 - **The ship's computer.** A line belongs to the moment that also writes the note: `cues.write(Cue::Say(Line::…))`. States
   such as a hot lance are noticed by `voice::Watch`. A new line needs its words in `tools/make_voice.py`, a recording in both
   voices and a row in `voice::LINES`, and never replaces the text on the screen.

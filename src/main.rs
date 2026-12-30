@@ -67,7 +67,7 @@ fn main() {
     .add_message::<scene::Arrive>()
     .add_systems(Startup, (scene::load_models, scene::spawn_camera, move |mut a: MessageWriter<scene::Arrive>| { a.write(scene::Arrive(first)); }))
     .add_systems(Update, (scene::arrive, scene::turn_rocks, dev::pose, dev::shots).chain())
-    .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems))
+    .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems).before(pad::Handled))
     .add_systems(Update, dev::walk.run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
     // Test runs never touch a real career, not even those that open a window.
     let staged = app.world().resource::<dev::Dev>().view.is_some();

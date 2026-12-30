@@ -1,5 +1,6 @@
 //! Menus without a mouse: the arrow keys move a ring from button to button, Return presses the one it is on and
 //! Tab turns the page. On the chart the ring picks systems, and a second look at one sets the course.
+//! A controller presses the same keys, see `src/pad.rs`.
 
 use bevy::{
     prelude::*,
@@ -9,6 +10,7 @@ use bevy::{
 };
 
 use crate::{
+    pad::Pad,
     play::{Cue, Life, Screen},
     settings::Settings,
     ui::{Act, Do, Front, Modal, Sheet},
@@ -18,6 +20,8 @@ use crate::{
 pub struct Ring {
     /// Hidden until a key asks for it, and again as soon as the mouse moves.
     on: bool,
+    /// A controller works the menus. It has nothing else to point with, so the ring shows at once.
+    led: bool,
     /// The button it is on, by what it does. Buttons themselves come and go with every change.
     what: Option<Do>,
     at: Vec2,
@@ -95,6 +99,7 @@ pub fn steer(
     front: Res<Front>,
     life: Res<Life>,
     settings: Res<Settings>,
+    pad: Res<Pad>,
     mut ring: ResMut<Ring>,
     buttons: Buttons,
     modal: Query<Entity, With<Modal>>,
@@ -110,12 +115,21 @@ pub fn steer(
         ring.on = false;
     }
     let place = (*screen.get(), front.sheet);
+    let before = ring.place.replace(place);
     if place == (Screen::Flight, Sheet::None) {
         (ring.on, ring.what) = (false, None);
         return;
     }
-    if ring.place != Some(place) {
-        (ring.place, ring.what) = (Some(place), None);
+    // A press only counts if the ring was there to be seen before it.
+    let shown = ring.on;
+    ring.on |= pad.leading && (!ring.led || before != Some(place));
+    ring.led = pad.leading;
+    if before != Some(place) {
+        ring.what = None;
+        // The buttons still belong to the screen before. The ring would look for its place among them.
+        if before.is_none_or(|b| b.0 != place.0) {
+            return;
+        }
     }
     let all = spots(&buttons, &modal, &parents);
     // A button that is gone hands over to its neighbour.
@@ -156,7 +170,7 @@ pub fn steer(
     }
     let go = keys.any_just_pressed([Enter, NumpadEnter]);
     // The first key only shows where the ring is.
-    if !ring.on && (dir.is_some() || go) {
+    if !shown && (dir.is_some() || go) {
         ring.on = true;
         ring.held |= go;
     } else if let Some(dir) = dir {

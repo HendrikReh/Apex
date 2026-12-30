@@ -1,7 +1,7 @@
-//! A PlayStation 5 controller. It flies the ship. The chart, the station and the menus belong to the keyboard.
+//! A PlayStation 5 controller. It flies the ship and works the menus, so the keyboard can stay out of reach.
 //!
 //! Apple's framework reads it, shakes it, stiffens its triggers and lights it. The buttons press the keys that do
-//! the same, so the rules of flying need not know about them.
+//! the same, so neither the rules of flying nor the menus need to know about them.
 
 use bevy::{
     ecs::system::NonSendMarker,
@@ -36,10 +36,12 @@ pub enum Knob {
     Left,
     Right,
     Options,
+    /// Pressed, not stroked. Controllers without one use the small button on the left.
+    Touchpad,
 }
 
-/// The key that does the same. Whatever is needed in a fight can be reached without letting go of a stick.
-const KEYS: [(Knob, KeyCode); 13] = [
+/// The key that does the same in flight. Whatever is needed in a fight can be reached without letting go of a stick.
+const KEYS: [(Knob, KeyCode); 14] = [
     (Knob::Cross, KeyCode::KeyJ),
     (Knob::Circle, KeyCode::KeyX),
     (Knob::Square, KeyCode::KeyV),
@@ -53,7 +55,31 @@ const KEYS: [(Knob, KeyCode); 13] = [
     (Knob::Left, KeyCode::KeyQ),
     (Knob::Right, KeyCode::KeyE),
     (Knob::Options, KeyCode::Escape),
+    (Knob::Touchpad, KeyCode::KeyM),
 ];
+
+/// And in the menus, the station and the chart.
+const MENU: [(Knob, &[KeyCode]); 10] = [
+    (Knob::Up, &[KeyCode::ArrowUp]),
+    (Knob::Down, &[KeyCode::ArrowDown]),
+    (Knob::Left, &[KeyCode::ArrowLeft]),
+    (Knob::Right, &[KeyCode::ArrowRight]),
+    (Knob::Cross, &[KeyCode::Enter]),
+    (Knob::Circle, &[KeyCode::Escape]),
+    (Knob::L1, &[KeyCode::ShiftLeft, KeyCode::Tab]),
+    (Knob::R1, &[KeyCode::Tab]),
+    (Knob::Options, &[KeyCode::Escape]),
+    (Knob::Touchpad, &[KeyCode::KeyM]),
+];
+
+/// The keys a button presses, at the helm or in a menu.
+pub fn keys_of(knob: Knob, helm: bool) -> &'static [KeyCode] {
+    if helm {
+        KEYS.iter().find(|k| k.0 == knob).map_or(&[], |k| std::slice::from_ref(&k.1))
+    } else {
+        MENU.iter().find(|k| k.0 == knob).map_or(&[], |k| k.1)
+    }
+}
 
 /// Keys that fly the ship. The others may be in use while the controller does.
 const HELM: [KeyCode; 21] = [
@@ -77,11 +103,43 @@ impl Reading {
         self.held |= (down as u16) << knob as u16;
         self
     }
-    fn holds(&self, knob: Knob) -> bool {
-        self.held & 1 << knob as u16 != 0
+    fn without(mut self, knob: Knob) -> Self {
+        self.held &= !(1 << knob as u16);
+        self
     }
     fn in_use(&self) -> bool {
         self.held != 0 || self.left.length() > 0.3 || self.right.length() > 0.3
+    }
+}
+
+/// The buttons whose keys are down. A button that is held while the helm and a menu change places does nothing more
+/// until it is let go. Otherwise closing the pause with Circle would stop the ship, and Cross on "Launch" would jump.
+#[derive(Default)]
+struct Grasp {
+    down: u16,
+    spent: u16,
+    helm: bool,
+}
+
+impl Grasp {
+    fn turn(&mut self, now: &Reading, helm: bool, keys: &mut ButtonInput<KeyCode>) {
+        self.spent &= now.held;
+        if helm != self.helm {
+            for (knob, _) in KEYS.iter().filter(|k| self.down & 1 << k.0 as u16 != 0) {
+                keys_of(*knob, self.helm).iter().for_each(|key| keys.release(*key));
+            }
+            *self = Self { down: 0, spent: now.held, helm };
+        }
+        let want = now.held & !self.spent;
+        for (knob, _) in KEYS {
+            let bit = 1 << knob as u16;
+            match (want & bit != 0, self.down & bit != 0) {
+                (true, false) => keys_of(knob, helm).iter().for_each(|key| keys.press(*key)),
+                (false, true) => keys_of(knob, helm).iter().for_each(|key| keys.release(*key)),
+                _ => {}
+            }
+        }
+        self.down = want;
     }
 }
 
@@ -91,9 +149,10 @@ pub struct Pad {
     pub here: bool,
     /// It was the last to steer, so hints name its buttons.
     pub flying: bool,
+    /// It was the last to work a menu, or comes from the helm. The ring is then there without being asked for.
+    pub leading: bool,
     now: Reading,
-    /// Keys it holds down at the moment, one bit for each line of `KEYS`.
-    pressed: u16,
+    grasp: Grasp,
     /// Test runs hold this one instead of a real one.
     pub sim: Option<Reading>,
 }
@@ -181,10 +240,14 @@ struct Kit {
     awake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }
 
+/// The controller is read and its buttons become keys. A made-up one has to be there before that.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Handled;
+
 pub struct PadPlugin;
 impl Plugin for PadPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().after(InputSystems)).add_systems(Update, (lost, feel, stay_awake));
+        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().in_set(Handled).after(InputSystems)).add_systems(Update, (lost, feel, stay_awake));
     }
 }
 
@@ -193,10 +256,11 @@ fn read(_main_thread: NonSendMarker, dev: Res<Dev>, windows: Query<&Window>, mut
     let found = if dev.view.is_some() || dev.active() { None } else { connected() };
     let here = found.is_some() || pad.sim.is_some();
     if here && !pad.here {
-        pad.flying = true;
-        notes.write(Note("Controller connected. It flies the ship, the keyboard does the rest.".into()));
+        (pad.flying, pad.leading) = (true, true);
+        notes.write(Note("Controller connected. It flies the ship and works the menus.".into()));
     }
     pad.here = here;
+    pad.leading &= here;
     let same = match (&found, &kit.controller) { (Some(a), Some(b)) => Retained::as_ptr(a) == Retained::as_ptr(b), (None, None) => true, _ => false };
     if !same {
         *kit = Kit { controller: found.clone(), awake: kit.awake.take(), ..default() };
@@ -224,6 +288,7 @@ fn look(p: &GCExtendedGamepad) -> Reading {
     unsafe {
         let stick = |d: Retained<GCControllerDirectionPad>| Vec2::new(d.xAxis().value(), d.yAxis().value());
         let cross = p.dpad();
+        let chart = match p.downcast_ref::<GCDualSenseGamepad>() { Some(sense) => Some(sense.touchpadButton()), None => p.buttonOptions() };
         Reading::sticks(stick(p.leftThumbstick()), stick(p.rightThumbstick()))
             .hold(Knob::Cross, p.buttonA().isPressed())
             .hold(Knob::Circle, p.buttonB().isPressed())
@@ -239,10 +304,11 @@ fn look(p: &GCExtendedGamepad) -> Reading {
             .hold(Knob::Left, cross.left().isPressed())
             .hold(Knob::Right, cross.right().isPressed())
             .hold(Knob::Options, p.buttonMenu().isPressed())
+            .hold(Knob::Touchpad, chart.is_some_and(|b| b.isPressed()))
     }
 }
 
-/// Buttons become keys while the ship can be flown. Options also ends the pause it started.
+/// Buttons become keys, others at the helm than in a menu.
 fn press(
     mut pad: ResMut<Pad>,
     screen: Res<State<Screen>>,
@@ -254,25 +320,22 @@ fn press(
 ) {
     let up = *screen.get() == Screen::Flight;
     let helm = up && front.sheet == Sheet::None;
-    for (i, (knob, key)) in KEYS.into_iter().enumerate() {
-        let want = pad.now.holds(knob) && (helm || up && knob == Knob::Options);
-        let bit = 1 << i;
-        match (want, pad.pressed & bit != 0) {
-            (true, false) => keys.press(key),
-            (false, true) => keys.release(key),
-            _ => continue,
-        }
-        pad.pressed ^= bit;
-    }
+    // Options ends the pause it started. On the ground there is nothing to pause.
+    let now = if up { pad.now } else { pad.now.without(Knob::Options) };
+    pad.grasp.turn(&now, helm, &mut keys);
     // Real keys and a real push of the mouse, not a table that shakes.
-    let typing = typed.read().filter(|k| k.state.is_pressed() && HELM.contains(&k.key_code)).count() > 0;
-    *nudge = (*nudge + mouse.delta.length()) * 0.9;
-    if !helm {
-        return;
+    let (mut any, mut typing) = (false, false);
+    for k in typed.read().filter(|k| k.state.is_pressed()) {
+        (any, typing) = (true, typing || HELM.contains(&k.key_code));
     }
-    let flying = if pad.now.in_use() { true } else { pad.flying && !typing && *nudge < 80.0 };
-    if flying != pad.flying {
-        pad.flying = flying;
+    *nudge = (*nudge + mouse.delta.length()) * 0.9;
+    let used = pad.now.in_use();
+    if helm {
+        pad.flying = used || pad.flying && !typing && *nudge < 80.0;
+        pad.leading = pad.flying;
+    } else {
+        // A key in a menu does not take the helm away, so `flying` stays as it is.
+        pad.leading = used || pad.leading && !any && *nudge < 80.0;
     }
 }
 
@@ -368,8 +431,11 @@ fn shake(engine: &mut Option<Retained<CHHapticEngine>>, controller: &GCControlle
     }
 }
 
-fn stay_awake(pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, windows: Query<&Window>, mut kit: NonSendMut<Kit>) {
-    let busy = pad.flying && kit.controller.is_some() && *screen.get() == Screen::Flight && front.sheet == Sheet::None && windows.iter().any(|w| w.focused);
+fn stay_awake(time: Res<Time<Real>>, pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, windows: Query<&Window>, mut kit: NonSendMut<Kit>, mut quiet: Local<f32>) {
+    *quiet = if pad.now.in_use() { 0.0 } else { *quiet + time.delta_secs() };
+    let helm = pad.flying && *screen.get() == Screen::Flight && front.sheet == Sheet::None;
+    // In a menu only for as long as somebody seems to be reading it.
+    let busy = (helm || pad.leading && *quiet < 120.0) && kit.controller.is_some() && windows.iter().any(|w| w.focused);
     if busy == kit.awake.is_some() {
         return;
     }
@@ -377,7 +443,7 @@ fn stay_awake(pad: Res<Pad>, screen: Res<State<Screen>>, front: Res<Front>, wind
     match kit.awake.take() {
         // SAFETY: this is the token that came from the call below.
         Some(token) => unsafe { process.endActivity(&token) },
-        None => kit.awake = Some(process.beginActivityWithOptions_reason(NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled, ns_string!("Flying with a controller"))),
+        None => kit.awake = Some(process.beginActivityWithOptions_reason(NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled, ns_string!("Playing with a controller"))),
     }
 }
 
@@ -409,10 +475,50 @@ mod tests {
     fn every_button_has_a_key_of_its_own_that_flies() {
         for (i, (knob, key)) in KEYS.into_iter().enumerate() {
             assert!(KEYS[i + 1..].iter().all(|(k, c)| *k != knob && *c != key), "{knob:?}");
-            assert!(HELM.contains(&key) || knob == Knob::Options, "{knob:?}");
+            assert!(HELM.contains(&key) || matches!(knob, Knob::Options | Knob::Touchpad), "{knob:?}");
             let r = Reading::default().hold(knob, true);
-            assert!(r.holds(knob) && r.in_use() && KEYS.iter().filter(|(k, _)| r.holds(*k)).count() == 1);
+            assert!(r.in_use() && r.held.count_ones() == 1 && !r.without(knob).in_use());
         }
+    }
+
+    #[test]
+    fn a_menu_can_be_worked_without_the_keyboard() {
+        use KeyCode::*;
+        // What `src/menu.rs` and the shortcuts in `src/ui.rs` listen to.
+        for key in [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Tab, KeyM] {
+            assert!(MENU.iter().any(|(_, keys)| *keys == [key]), "{key:?}");
+        }
+        assert_eq!(keys_of(Knob::L1, false), [ShiftLeft, Tab]);
+        assert!(MENU.iter().all(|(knob, _)| KEYS.iter().any(|k| k.0 == *knob)) && keys_of(Knob::R2, false).is_empty());
+        let (mut grasp, mut keys) = (Grasp::default(), ButtonInput::default());
+        for (knob, list) in MENU {
+            grasp.turn(&Reading::default().hold(knob, true), false, &mut keys);
+            assert!(list.iter().all(|k| keys.pressed(*k)) && keys.get_pressed().count() == list.len(), "{knob:?}");
+            grasp.turn(&Reading::default(), false, &mut keys);
+            assert_eq!(keys.get_pressed().count(), 0, "{knob:?}");
+        }
+    }
+
+    #[test]
+    fn a_button_held_from_a_menu_into_flight_does_nothing_there() {
+        let (mut grasp, mut keys) = (Grasp::default(), ButtonInput::default());
+        let (rest, back) = (Reading::default(), Reading::default().hold(Knob::Circle, true));
+        grasp.turn(&back, false, &mut keys);
+        assert!(keys.pressed(KeyCode::Escape));
+        // The pause is over, the thumb still down.
+        for _ in 0..3 {
+            grasp.turn(&back, true, &mut keys);
+            assert_eq!(keys.get_pressed().count(), 0);
+        }
+        // Another button works meanwhile, and this one once it was let go.
+        grasp.turn(&back.hold(Knob::L2, true), true, &mut keys);
+        assert!(keys.pressed(KeyCode::ShiftLeft) && !keys.pressed(KeyCode::KeyX));
+        grasp.turn(&rest, true, &mut keys);
+        grasp.turn(&back, true, &mut keys);
+        assert!(keys.pressed(KeyCode::KeyX) && !keys.pressed(KeyCode::ShiftLeft));
+        // And the other way: whoever stops the ship as a dialog opens does not close it.
+        grasp.turn(&back, false, &mut keys);
+        assert_eq!(keys.get_pressed().count(), 0);
     }
 
     #[test]
@@ -447,6 +553,11 @@ mod tests {
                 assert_eq!((r.held, r.left, r.right), (1 << knob as u16, Vec2::new(-0.5, 1.0), Vec2::new(0.25, -1.0)), "{knob:?}");
                 button.setValue(0.0);
             }
+            // It has no touchpad, so the small button on the left opens the chart.
+            let small = p.buttonOptions().unwrap();
+            small.setValue(1.0);
+            assert_eq!(look(&p).held, 1 << Knob::Touchpad as u16);
+            small.setValue(0.0);
             for (x, y, knob) in [(0.0, 1.0, Knob::Up), (0.0, -1.0, Knob::Down), (-1.0, 0.0, Knob::Left), (1.0, 0.0, Knob::Right)] {
                 p.dpad().setValueForXAxis_yAxis(x, y);
                 assert_eq!(look(&p).held, 1 << knob as u16, "{knob:?}");

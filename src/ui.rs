@@ -640,7 +640,7 @@ fn redraw(
     }
     commands.spawn((Root, Pickable::IGNORE, Node { width: percent(100), height: percent(100), ..default() })).with_children(|p| {
         match screen.get() {
-            Screen::Title => title(p, &front),
+            Screen::Title => title(p, &front, pad.here),
             Screen::Flight => hud(p, tutor.step.is_some(), &glyphs),
             Screen::Docked => station(p, &front, &life.0, &drift, &tutor),
             Screen::Over => ending(p, &front, &life.0, &drift),
@@ -794,7 +794,7 @@ fn settings_dialog(p: &mut ChildSpawnerCommands, tab: Tab, s: &Settings, control
     });
 }
 
-fn title(p: &mut ChildSpawnerCommands, front: &Front) {
+fn title(p: &mut ChildSpawnerCommands, front: &Front, controller: bool) {
     p.spawn((
         Pickable::IGNORE,
         Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(620), height: percent(100), padding: UiRect::new(px(84), px(20), px(0), px(0)), justify_content: JustifyContent::Center, ..col(0.0) },
@@ -820,6 +820,10 @@ fn title(p: &mut ChildSpawnerCommands, front: &Front) {
         entry(p, "Settings", Do::Open(Sheet::Settings), false);
         entry(p, "About", Do::Open(Sheet::About), false);
         entry(p, "Quit", Do::Open(Sheet::Quit), false);
+        // Nothing else on this screen would show that it was found.
+        if controller {
+            p.spawn(text("Controller ready.\nD-pad moves, Cross selects, Circle goes back.", body(15.0), PAPER)).insert(Node { max_width: px(420), margin: UiRect::new(px(6), px(0), px(18), px(0)), ..default() });
+        }
     });
     p.spawn((Pickable::IGNORE, Node { position_type: PositionType::Absolute, right: px(26), bottom: px(20), ..default() })).with_child(text(format!("Version {}   {}", about::VERSION, about::COPYRIGHT), body(14.0), MUTED));
 }
@@ -892,8 +896,9 @@ fn key_list(p: &mut ChildSpawnerCommands, controller: bool) {
     let lists: &[(&str, f32, &[(&str, &str)])] = if controller {
         &[
             ("Controller", 92.0, &[("Left stick", "Turn"), ("Right stick", "Throttle, roll"), ("D-pad", "Slide"), ("R2", "Fire"), ("L2", "Boost"), ("L1", "Drift"), ("R1", "Target")]),
-            ("", 76.0, &[("Cross", "Jump"), ("Circle", "Stop"), ("Triangle", "Berthing pilot"), ("Square", "Cockpit view"), ("Options", "Pause")]),
-            ("Keyboard", 116.0, &[("M", "Chart"), ("G", "Deal, bribe, rob"), ("C", "Dump contraband"), ("Arrows, Return", "Menus"), ("Tab", "Next page"), ("Esc", "Back")]),
+            ("", 76.0, &[("Cross", "Jump"), ("Circle", "Stop"), ("Triangle", "Berthing pilot"), ("Square", "Cockpit view"), ("Touchpad", "Chart"), ("Options", "Pause")]),
+            ("In menus", 56.0, &[("D-pad", "Move"), ("Cross", "Select"), ("Circle", "Back"), ("L1, R1", "Turn page")]),
+            ("Keyboard", 16.0, &[("G", "Deal, bribe, rob"), ("C", "Dump contraband")]),
         ]
     } else {
         &[
