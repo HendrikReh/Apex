@@ -36,6 +36,7 @@ impl Front {
             }
             Err(e) => {
                 warn!("career list unavailable: {e}");
+                self.troubles.push((Task::List, e.kind()));
                 p.message = Some("Could not read the pilot list. Open Careers to retry.");
             }
         }
@@ -73,6 +74,7 @@ impl Front {
         };
         if let Err(e) = result {
             warn!("could not change pilot: {e}");
+            self.troubles.push((Task::Change, e.kind()));
             p.message = Some("Could not change this pilot. Check the name, disk and other open games.");
         } else {
             self.sheet = Sheet::Careers;

@@ -228,12 +228,12 @@ fn key_list(p: &mut ChildSpawnerCommands, controller: bool) {
             ("Controller", 92.0, &[("Left stick", "Turn"), ("Right stick", "Throttle, roll"), ("D-pad", "Slide"), ("R2", "Fire"), ("L2", "Boost"), ("L1", "Drift"), ("R1", "Target")]),
             ("", 76.0, &[("Cross", "Jump"), ("Circle", "Stop"), ("Triangle", "Berthing pilot"), ("Square", "Cockpit view"), ("Touchpad", "Chart"), ("Options", "Pause")]),
             ("In menus", 56.0, &[("D-pad", "Move"), ("Cross", "Select"), ("Circle", "Back"), ("L1, R1", "Turn page")]),
-            ("Keyboard", 16.0, &[("G", "Deal, bribe, rob"), ("C", "Dump contraband")]),
+            ("Keyboard", 16.0, &[("G", "Deal, bribe, rob"), ("C", "Dump contraband"), ("K", "End the lessons")]),
         ]
     } else {
         &[
             ("", 152.0, &[("Mouse, arrows", "Turn"), ("A, D", "Roll"), ("W, S, X", "Throttle, stop"), ("Q, E, R, F", "Slide"), ("Shift", "Boost"), ("Space", "Drift"), ("C", "Dump contraband"), ("Arrows, Return", "Menus"), ("Backspace", "Erase a letter in Rename")]),
-            ("", 152.0, &[("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob"), ("Tab, Esc", "Next page, back")]),
+            ("", 152.0, &[("Left button, Return", "Fire"), ("T, right button", "Target"), ("M", "Chart"), ("J", "Jump"), ("B", "Berthing pilot"), ("V", "Cockpit view"), ("G", "Deal, bribe, rob"), ("Tab, Esc", "Next page, back"), ("K", "End the lessons")]),
         ]
     };
     p.spawn(Node { align_items: AlignItems::FlexStart, ..row(if controller { 34.0 } else { 40.0 }) }).with_children(|p| {

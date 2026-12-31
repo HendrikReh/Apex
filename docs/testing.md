@@ -19,7 +19,7 @@ Keep the ordinary command names too, such as `just check` and `just test`. Use a
 
 Run `just compatibility-local` followed by `just verify-full-local` on the M4 Pro Mac mini. The second command runs the release flights one at a time. With dependencies and the advisory database already cached, set `CARGO_NET_OFFLINE=true` for both commands. Check the database’s age when reviewing a release candidate.
 
-Keep the test results separate from the [performance report](performance.md). Run `just benchmark-local` on the same Mac when idle. Label a run made alongside other workloads with `APEX_BENCH_CONDITIONS=busy`. For final acceptance also play the packaged app with a scratch HOME on the target display and check input, audio and recovery.
+Keep the test results separate from the [performance report](performance.md). Run `just benchmark-local` on the same Mac when idle. Label a run made alongside other workloads with `APEX_BENCH_CONDITIONS=busy`. [The package script](../tools/package.sh) compiles the program again with other path flags. To check exactly what is handed out, set `APEX_BIN=dist/Apex.app/Contents/MacOS/Apex` for `tools/shoot.sh`. For final acceptance also play the packaged app with a scratch HOME on the target display and check input, audio and recovery.
 
 ## Economy and law
 
@@ -48,6 +48,26 @@ The wreck view previews a jump on a copy of the career and selects a reachable w
 Run one example with `APEX_VERIFY=1 APEX_BIN=./target/release/apex tools/shoot.sh 88 ui-tour`. Inspect the scenario result, log and image under shots/. The game checks the outcome at the requested time and then waits for Bevy to finish outstanding captures. A pending request after 30 more seconds fails the run. The runner independently requires a fresh PNG in its temporary directory. Reproduce failures with the same seed. A fixed seed controls starting conditions. Variable frame timing can still affect outcomes.
 
 For repeated chart and station input, cancellation and adaptive resolution, see [arrival and navigation](performance.md#arrival-and-navigation). These developer views use synthetic inputs. Check the physical mouse, keyboard, controller and VoiceOver on the target display as part of release acceptance.
+
+## Random careers and flights
+
+`just test-local` plays a small sample, `just soak-local` twenty times as much. The second is part of `just verify-full-local` and takes about three minutes.
+
+| Test | What it does | What has to hold |
+| --- | --- | --- |
+| [Careers](../src/career/soak.rs) | Hundreds of random orders, jumps, searches, wrecks and jobs per pilot | Money and crates add up, a refusal changes nothing, nobody is stranded after a service, every state can be saved, and a pilot who reloads on the way ends up the same |
+| Sessions, same file | One pilot over 25 sessions with a real writer | What was saved comes back, and no more than three backups remain |
+| Drifts, same file | Many seeds | Every system can be reached with the first drive, and nothing solid stands in the way in |
+| [Flights](../src/play/checks/soak.rs) | Random hands at the stick, near a station and in a fight | The same input gives the same flight at 30, 60 and 120 Hz |
+| Jumps, same file | 60 jumps in a row | The right system, no shots brought along, and no entities pile up |
+
+A failure names its seed. Repeat it with `APEX_SOAK_SEED=17 cargo test soak -- --nocapture`. When the mistake is fixed, add the seed to `KEPT` in [the career tests](../src/career/soak.rs), so that it is tried first from then on.
+
+[The gate tests](../tools/test_gates.py) run the recipes with stand-ins for every command. They let each step fail in turn and check that the recipe stops there with an error.
+
+## Bug reports
+
+Run `APEX_BIN=./target/release/apex tools/shoot.sh 4 ui-copied` and read the report in the log. Test runs print it there and leave the clipboard alone. The [menu suite](../src/ui/checks.rs) makes a real save fail and looks for the pilot's name, number and folder in the report. The [diary tests](../src/diary.rs) check that only the latest frames and events are kept.
 
 ## Replay a flight
 

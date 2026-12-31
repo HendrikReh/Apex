@@ -60,13 +60,14 @@ level. Display, controls and sound apply to everyone.
 | Q, E, R, F | Slide sideways, up and down |
 | Shift | Boost |
 | Space | Drift: the ship keeps sliding while you turn |
-| Left mouse button or Return | Fire |
+| Left mouse button, Return or left Ctrl | Fire |
 | T or right mouse button | Target |
 | M, J | Star chart, jump |
 | B | Berthing pilot, if you have hired one |
 | G | Bribe a boarding party, deal with a nearby smuggler or demand a hauler's cargo, in that order |
 | C | Throw contraband out of the airlock |
 | V | Cockpit view |
+| K | End the lessons early |
 | Esc | Pause |
 | Arrow keys, Return | Move through the menus, press |
 | Tab | Next page in a menu; on the chart the whole Drift |
@@ -101,7 +102,7 @@ The ship's computer says the most important things out loud: trouble with the sh
 how the jump and the approach are going. Settings has two voices for it, The Twins and The Many, or none. Everything that
 matters is on the display as well.
 
-A PS5 controller can do all of this except G and C, from the start screen to the station.
+A PS5 controller can do all of this except G, C and K, from the start screen to the station.
 
 | Controller | Does in flight |
 | --- | --- |
@@ -185,6 +186,7 @@ successful save. If retirement fails, you can retry or keep playing.
 | `src/play/salvage.rs`, `src/play/trading.rs` | Wrecks, drifting cargo, the scoop, deals and station entry |
 | `src/combat.rs`, `src/play/weapons.rs`, `src/play/projectiles.rs` | Guns, heat, shields, hull damage and the first thing a bolt hits |
 | `src/play/checks.rs`, `src/play/checks/combat.rs`, `src/play/checks/replay.rs` | Flight tests, cover, balance and recorded input at three frame rates |
+| `src/career/soak.rs`, `src/play/checks/soak.rs` | Random careers, flights and jumps in a row |
 | `src/dev/sample.rs`, `tools/benchmark.py`, `tools/test_benchmark.py` | Frame timings, memory, checkpoint measurements and comparison tests |
 | `src/tutor.rs` | The ten lessons |
 | `src/solid.rs` | Station shapes that stop ships and lance fire |
@@ -193,14 +195,15 @@ successful save. If retirement fails, you can retry or keep playing.
 | `src/sky/prepare.rs` | Prepare one destination sky during charging and discard cancelled work |
 | `src/scene.rs`, `src/sky.rs`, `src/effects.rs` | Models and materials; star, planet, moons and nebula; fire, shields and the jump tunnel |
 | `src/picture.rs`, `src/settings.rs` | Size of the 3D picture and the window; everything the player can set |
-| `src/ui.rs`, `src/ui/dialogs.rs`, `src/about.rs` | Screen layout, dialogs, key list and bug reports |
+| `src/ui.rs`, `src/ui/dialogs.rs` | Screen layout, dialogs and key list |
+| `src/about.rs`, `src/diary.rs` | The About dialog, bug reports and what happened in the last minutes |
 | `src/ui/actions.rs`, `src/ui/trading.rs` | Menu permissions, action order, trade feedback and checkpoints |
 | `src/ui/station.rs`, `src/ui/hud.rs` | Station desks, chart, flight instruments and radar |
 | `src/pad.rs`, `src/menu.rs` | The PS5 controller; menus without a mouse |
 | `src/sound.rs` | Effects placed in space, music that follows the danger, and the voice of the ship |
 | `src/voice.rs` | What the ship's computer says, what is more important, and how long it waits before it says it again |
 | `src/dev.rs`, `src/dev/run.rs` | Test pictures, films, automated flights, run modes and scenario results |
-| `justfile`, `tools/shoot.sh`, `tools/shoot.py`, `tools/test_shoot.py` | Local checks, fresh screenshots and tests for the capture tool |
+| `justfile`, `tools/shoot.sh`, `tools/shoot.py`, `tools/test_shoot.py`, `tools/test_gates.py` | Local checks, fresh screenshots, and tests for the capture tool and the checks themselves |
 | [Contributor guides](docs/architecture.md) | The current code, accepted decisions and how to verify changes |
 | `assets/shaders/` | Planets, sky, star, hulls, rocks and explosions |
 | `tools/build_models.py`, `tools/stations.py` | Ships and the build itself; stations |

@@ -1,6 +1,6 @@
 # How Apex fits together
 
-Apex is one Rust binary. Start with [main.rs](../src/main.rs) to see how Bevy plugins, resources and schedules come together. The table describes the code through M9. The design below it is the accepted direction for 0.2.0. Beads epic `Apex-spx` tracks delivery.
+Apex is one Rust binary. Start with [main.rs](../src/main.rs) to see how Bevy plugins, resources and schedules come together. The table describes the code through M11. The design below it is the accepted direction for 0.2.0. Beads epic `Apex-spx` tracks delivery.
 
 | Area | Where to start | Responsibility today |
 | --- | --- | --- |
@@ -10,12 +10,13 @@ Apex is one Rust binary. Start with [main.rs](../src/main.rs) to see how Bevy pl
 | Careers | [pilots](../src/ui/pilots.rs), [profiles](../src/profiles.rs) | Select a pilot, own the writer during play, apply difficulty and isolate training |
 | Persistence | [disk](../src/career/disk.rs), [store](../src/career/store.rs) | Bound reads, validate, migrate, lock, rotate backups and replace checkpoints |
 | Timing and input | [clock](../src/play/clock.rs), [input](../src/play/input.rs) | Gate actions, sample controls, run fixed ticks and interpolate poses |
-| Verification | [replay](../src/play/checks/replay.rs), [sampler](../src/dev/sample.rs), [benchmarks](../tools/benchmark.py) | Compare seeded tick results and measure isolated workloads |
+| Verification | [replay](../src/play/checks/replay.rs), [random careers](../src/career/soak.rs), [random flights](../src/play/checks/soak.rs), [sampler](../src/dev/sample.rs), [benchmarks](../tools/benchmark.py) | Compare seeded tick results, look for states that break a rule and measure isolated workloads |
 | Flight | [gameplay](../src/play.rs), [flight rules](../src/flight.rs), [helm](../src/play/helm.rs), [docking](../src/play/docking.rs) | Schedule controls, movement, collision, docking and jumps |
 | Combat | [ship rules](../src/combat.rs), [weapons](../src/play/weapons.rs), [projectiles](../src/play/projectiles.rs), [salvage](../src/play/salvage.rs) | Track ship condition, select the earliest hit, handle wrecks and collect cargo |
 | Encounters | [writs](../src/career/writs.rs), [law](../src/law.rs), [settlement](../src/career/settlement.rs), [encounters](../src/play/encounters.rs), [duty](../src/duty.rs) | Decide offences and payouts, run patrols and resolve jobs |
 | Trading | [cargo](../src/career/cargo.rs), [market](../src/market.rs), [orders](../src/career/station.rs), [in-flight deals](../src/play/trading.rs), [station feedback](../src/ui/trading.rs) | Apply orders and report their results |
 | Controls and screens | [ui](../src/ui.rs), [actions](../src/ui/actions.rs), [menu](../src/menu.rs), [pad](../src/pad.rs) | Translate inputs, check menu permissions and display changes |
+| Diagnostics | [diary](../src/diary.rs), [about](../src/about.rs) | Keep recent frames and events in memory and word a report when the player asks |
 | Presentation | [scene](../src/scene.rs), [destination sky](../src/sky/prepare.rs), [picture](../src/picture.rs), [sound](../src/sound.rs) | Assemble the system, scale the picture and respond to cues |
 | Platform | [mac](../src/mac.rs), [pad](../src/pad.rs) | Bridge menu, accessibility, controller and haptics APIs |
 

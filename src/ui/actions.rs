@@ -124,6 +124,7 @@ pub(super) fn act(
                     }
                     Err(e) => {
                         warn!("could not open pilot: {e}");
+                        front.troubles.push((Task::Open, e.kind()));
                         front.pilots.message = Some("Could not open this pilot. Check Careers and other open games.");
                     }
                 }
@@ -135,7 +136,10 @@ pub(super) fn act(
                 if let Some(root) = run.folder() && let Some(p) = &front.pilots.active {
                     let line = match crate::profiles::duplicate(root, p, &life.0) {
                         Ok(_) => "Copy saved. You are still flying the original.",
-                        Err(_) => "Could not save a copy.",
+                        Err(e) => {
+                            front.troubles.push((Task::Duplicate, e.kind()));
+                            "Could not save a copy."
+                        }
                     };
                     feedback.notes.write(Note(line.into()));
                 }
@@ -203,6 +207,7 @@ pub(super) fn act(
             Do::Set(change) => {
                 if let Err(e) = front.pilots.change(&run, &mut settings, change) {
                     warn!("could not keep the settings: {e}");
+                    front.troubles.push((Task::Settings, e.kind()));
                 }
             }
             Do::Plot => {

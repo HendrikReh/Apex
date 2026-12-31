@@ -22,7 +22,7 @@ Only player mode opens `~/Library/Application Support/Apex`. [Profiles](../src/p
 | `careers/<id>/career.last.json` | Retired checkpoint. The archive is read-only and cannot enter play |
 | `careers/<id>/previous-<n>.json` | Up to three previous checkpoints in increasing sequence order |
 | `careers/<id>/before-migration.json` | Original imported or migrated bytes, outside rotation |
-| `careers/<id>/unreadable-<n>.json` | Damaged bytes preserved during explicit recovery |
+| `careers/<id>/unreadable-<n>.json` | What stood in place of the checkpoint, set aside during explicit recovery |
 
 Deletion removes the selected active pilot directory including its backups. The import marker prevents a deleted pilot from reappearing. The original top-level files remain on disk.
 
@@ -44,7 +44,7 @@ On launch [Ship::new](../src/combat.rs) reads the stored hull fraction. Damage s
 
 Validate the serialized state and check the existing file before replacement. Write a new adjacent part file, synchronize its contents, rename it and synchronize the directory. Only a locked writer can discard a stale part. Identical checkpoints do not consume history. Each trade writes current progress. Consecutive trades less than 30 seconds apart share a backup. A non-trade save ends the group.
 
-Recover chooses the newest readable backup, falling back to the migration copy. Recovery saves a readable current checkpoint to history when it changes, or preserves malformed bytes separately. It refuses to overwrite a newer format. An absent backup gives no recovery button. Inspection alone never renames a damaged file.
+Recover chooses the newest readable backup, falling back to the migration copy. Recovery saves a readable current checkpoint to history when it changes. Anything else under that name, such as a malformed or oversized file or a link, is renamed to `unreadable-<n>.json`. It refuses to overwrite a newer format. An absent backup gives no recovery button. Inspection alone never renames a damaged file.
 
 [The station](../src/ui/trading.rs) updates the saved day only after success. On failure it retains the live state and the pending action. Retry writes that state and then completes the pending action without repeating a purchase. Quitting without saving requires an explicit choice. Retirement renames the last checkpoint. A failed retirement offers retry or a return to the station.
 

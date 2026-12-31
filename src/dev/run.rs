@@ -36,10 +36,10 @@ fn seconds(value: &str) -> Option<f32> {
 
 impl Dev {
     pub fn from_env() -> Result<(Run, Self, Settings), String> {
-        Self::configure(|key| std::env::var_os(key).map(|s| s.to_string_lossy().into_owned()), Career::folder)
+        Self::configure(|key| std::env::var_os(key).map(|s| s.to_string_lossy().into_owned()), || Career::folder(std::env::var_os("HOME")))
     }
 
-    fn configure(var: impl Fn(&str) -> Option<String>, player_folder: impl FnOnce() -> PathBuf) -> Result<(Run, Self, Settings), String> {
+    fn configure(var: impl Fn(&str) -> Option<String>, player_folder: impl FnOnce() -> Result<PathBuf, String>) -> Result<(Run, Self, Settings), String> {
         let view = var("APEX_VIEW");
         if let Some(name) = &view
             && (name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
@@ -91,7 +91,7 @@ impl Dev {
         } else if view.is_some() || system.is_some() || pad || settings.is_some() || seed.is_some() || size.is_some() || scale.is_some() {
             Run::Scenario(drift)
         } else {
-            Run::Player(player_folder())
+            Run::Player(player_folder()?)
         };
         let settings = match (run.folder(), settings) {
             (Some(folder), _) => Settings::load(folder),
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn only_a_player_opens_the_store_and_uses_the_clock() {
         let scratch = std::env::temp_dir().join(format!("apex-mode-{}", std::process::id()));
-        let (run, _, _) = Dev::configure(|_| None, || scratch.clone()).unwrap();
+        let (run, _, _) = Dev::configure(|_| None, || Ok(scratch.clone())).unwrap();
         assert_eq!(run.folder(), Some(scratch.as_path()));
         assert_ne!(run.seed(Duration::ZERO), run.seed(Duration::from_nanos(1)));
         for pair in [
@@ -158,6 +158,14 @@ mod tests {
             assert!(run.folder().is_none());
             assert_eq!(run.seed(Duration::from_secs(17)), 1984);
         }
+    }
+
+    #[test]
+    fn careers_need_a_proper_home() {
+        for home in [None, Some(""), Some("scratch"), Some("./scratch")] {
+            assert!(Dev::configure(|_| None, || Career::folder(home.map(Into::into))).is_err(), "{home:?}");
+        }
+        assert_eq!(Career::folder(Some("/scratch".into())).unwrap(), Path::new("/scratch/Library/Application Support/Apex"));
     }
 
     #[test]

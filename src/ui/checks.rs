@@ -54,6 +54,53 @@ fn staged_station_actions_do_not_create_a_checkpoint() {
 }
 
 #[test]
+fn only_a_player_who_asks_reaches_the_clipboard() {
+    // There is none here. A run that wants it fails, and the test leaves the real one alone.
+    for (run, ask, copied) in [
+        (Run::Player("/nowhere".into()), true, Some(false)), (Run::Player("/nowhere".into()), false, None),
+        (Run::Scenario(1), true, Some(true)), (Run::Screenshot(1), true, Some(true)), (Run::Film(1), true, Some(true)), (Run::Benchmark(1), true, Some(true)),
+    ] {
+        let mut app = menu_app(run, Screen::Title);
+        app.init_resource::<DiagnosticsStore>().init_resource::<Pad>().init_resource::<Diary>().add_systems(Update, write_report.pipe(copy_report));
+        send(&mut app, Do::Report);
+        assert_eq!(app.world().resource::<Front>().copied, None);
+        app.world_mut().resource_mut::<Front>().sheet = Sheet::About;
+        app.update();
+        if ask { send(&mut app, Do::Report); }
+        assert_eq!(app.world().resource::<Front>().copied, copied);
+    }
+}
+
+#[test]
+fn a_report_tells_what_failed_but_not_whose_or_where() {
+    use bevy::ecs::system::RunSystemOnce;
+    scratch(|dir| {
+        let (writer, profile) = crate::profiles::create(dir, "Marlow Quill", Level::Normal, &Career::new(1)).unwrap();
+        let mut app = menu_app(Run::Player(dir.into()), Screen::Docked);
+        app.init_resource::<DiagnosticsStore>().init_resource::<Pad>().init_resource::<Diary>().init_resource::<crate::play::clock::Clock>()
+            .add_systems(Update, diary::keep.after(act));
+        // A folder where the checkpoint belongs makes every save fail.
+        std::fs::remove_file(writer.dir.join("career.json")).unwrap();
+        std::fs::create_dir(writer.dir.join("career.json")).unwrap();
+        let id = format!("{:016x}", profile.id);
+        let mut front = app.world_mut().resource_mut::<Front>();
+        (front.pilots.writer, front.pilots.active) = (Some(writer), Some(profile));
+        send(&mut app, Do::Order(Order::Buy(crate::market::GoodId::Flour, 1)));
+        assert_eq!(app.world().resource::<Front>().sheet, Sheet::Failed(Pending::Stay));
+        assert!(app.world().resource::<Front>().troubles.is_empty());
+        app.world_mut().resource_mut::<Front>().sheet = Sheet::About;
+        assert_eq!(app.world_mut().run_system_once(write_report).unwrap(), None);
+        app.world_mut().write_message(Do::Report);
+        let text = app.world_mut().run_system_once(write_report).unwrap().unwrap();
+        assert!(text.contains("\nMode: career, ") && text.contains("could not save: ") && text.contains("\nBefore: 0 s ago, at the station, system 0\n"), "{text}");
+        assert!(text.len() < 4096);
+        for secret in ["Marlow", "Quill", &id, "career.json", "/Users", "Library", dir.to_str().unwrap(), &std::env::var("USER").unwrap_or("Library".into())] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    });
+}
+
+#[test]
 fn existing_career_requires_confirmation_before_lessons() {
     let mut app = menu_app(Run::Scenario(37), Screen::Title);
     app.world_mut().resource_mut::<Front>().has_save = true;

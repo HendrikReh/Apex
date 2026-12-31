@@ -2,6 +2,7 @@
 
 mod combat;
 mod replay;
+mod soak;
 
 use super::*;
 use crate::{

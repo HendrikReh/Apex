@@ -5,7 +5,18 @@ cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # The same texts as in the game's About dialog.
 about() { sed -n "s/^pub const $1: &str = \"\(.*\)\";/\1/p" src/about.rs }
-cargo build --release
+# The compiler writes the paths of its sources into the program, and with them the name of whoever built it.
+# Of several that fit it takes the last. A path may have spaces, so the flags are kept apart by a control character.
+paths=("$HOME=home" "${CARGO_HOME:-$HOME/.cargo}=cargo" "$PWD=apex")
+CARGO_ENCODED_RUSTFLAGS=${(pj:\x1f:)${(@)paths/#/--remap-path-prefix=}} cargo build --locked --release
+for own in "$HOME/" "$PWD"; do
+  if grep -aqF -- "$own" target/release/apex; then echo "The program still contains $own" >&2; exit 1; fi
+done
+# The game is played offline.
+imports=$(nm -u target/release/apex)
+if print -r -- "$imports" | grep -E '^ *_(socket|connect|getaddrinfo|nw_connection_create|OBJC_CLASS_\$_NSURLSession)$'; then
+  echo "The program can reach a network" >&2; exit 1
+fi
 app=dist/Apex.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

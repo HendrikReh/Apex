@@ -274,6 +274,23 @@ mod tests {
     }
 
     #[test]
+    fn settings_neither_follow_a_link_nor_grow_without_end() {
+        crate::career::scratch(|dir| {
+            let (path, other) = (dir.join("settings.json"), dir.join("other.json"));
+            let hard = r#"{"level": "hard"}"#;
+            std::fs::write(&other, hard).unwrap();
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            assert_eq!(Settings::load(dir), Settings::default());
+            // Saving replaces the link, not what it leads to.
+            Settings { flipped: true, ..default() }.save(dir).unwrap();
+            assert!(Settings::load(dir).flipped);
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), hard);
+            std::fs::write(&path, format!("{hard}{}", " ".repeat(64 * 1024))).unwrap();
+            assert_eq!(Settings::load(dir), Settings::default());
+        });
+    }
+
+    #[test]
     fn a_report_names_what_is_set() {
         assert_eq!(Settings::default().describe(), "window, automatic resolution, kept smooth, normal difficulty");
         let s = Settings { full_screen: true, resolution: Some(UVec2::new(3840, 1600)), every_pixel: true, level: Level::Hard, ..default() };

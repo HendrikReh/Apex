@@ -9,7 +9,10 @@ export APEX_BIN=./target/release/apex
 out=pages/assets
 film() { # view, from-to in seconds, folder
   rm -rf shots/film
-  APEX_VIEW=$1 APEX_FILM=$2 $APEX_BIN >/dev/null 2>&1
+  # A home of its own, as in tools/shoot.py, so that no mistake here can reach a real career.
+  local home=$(mktemp -d)
+  HOME=$home APEX_VIEW=$1 APEX_FILM=$2 $APEX_BIN >/dev/null 2>&1
+  rm -rf "$home"
   rm -rf "shots/film-$3"; mv shots/film "shots/film-$3"
 }
 only=()

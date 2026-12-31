@@ -55,6 +55,7 @@ fn save(life: &Life, front: &mut Front, run: &Run, pending: Pending, trade: bool
         let result = front.pilots.checkpoint(folder, &life.0, pending, trade);
         if let Err(e) = result {
             error!("career operation {pending:?} failed: {e}");
+            front.troubles.push((if pending == Pending::Retire { Task::Retire } else { Task::Save }, e.kind()));
             front.sheet = Sheet::Failed(pending);
             return false;
         }

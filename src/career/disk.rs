@@ -178,6 +178,30 @@ mod compatibility {
     const LOADED: &[u8] = include_bytes!("../../tests/fixtures/apex-0.1.0.json");
 
     #[test]
+    fn only_regular_files_within_the_limit_are_read() {
+        crate::career::scratch(|d| {
+            let path = d.join("some.json");
+            let size = |n| std::fs::File::create(&path).unwrap().set_len(n).unwrap();
+            size(64);
+            assert_eq!(read(&path, 64).unwrap().len(), 64);
+            // The second is mostly a hole. Its length alone has to be enough to refuse it.
+            for n in [65, 1 << 40] {
+                size(n);
+                assert_eq!(read(&path, 64).unwrap_err().kind(), ErrorKind::InvalidData);
+            }
+            size(8);
+            let link = d.join("link.json");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            let pipe = d.join("pipe.json");
+            assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+            for odd in [link.as_path(), pipe.as_path(), d] {
+                assert_eq!(read(odd, LIMIT).unwrap_err().kind(), ErrorKind::InvalidData, "{odd:?}");
+            }
+            assert_eq!(read(&d.join("missing.json"), LIMIT).unwrap_err().kind(), ErrorKind::NotFound);
+        });
+    }
+
+    #[test]
     fn migration_is_lossless_and_idempotent() {
         for bytes in [LOADED, include_bytes!("../../tests/fixtures/early-v1.json").as_slice(), include_bytes!("../../tests/fixtures/apex-v2.json").as_slice()] {
             let one = encode(&decode(bytes).unwrap()).unwrap();

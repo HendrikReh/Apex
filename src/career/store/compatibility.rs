@@ -100,3 +100,29 @@ fn migration_copy_recovers_when_no_rotating_backup_survives() {
         assert_eq!(fs::read(d.join("unreadable-1.json")).unwrap(), b"incomplete");
     });
 }
+
+#[test]
+fn an_oversized_or_misplaced_checkpoint_can_be_recovered() {
+    scratch(|d| {
+        let mut w = Writer::open(d).unwrap();
+        for n in 1..=2 { w.save(&Career::new(n), false).unwrap(); }
+        let primary = d.join(PRIMARY);
+        let outside = d.join("outside.json");
+        fs::write(&outside, b"not ours").unwrap();
+        for n in 1..=3 {
+            fs::remove_file(&primary).unwrap();
+            match n {
+                1 => File::create(&primary).unwrap().set_len(LIMIT + 1).unwrap(),
+                2 => std::os::unix::fs::symlink(&outside, &primary).unwrap(),
+                _ => fs::create_dir(&primary).unwrap(),
+            }
+            assert_eq!(Career::load(d).unwrap_err().kind(), ErrorKind::InvalidData);
+            assert!(w.save(&Career::new(9), false).is_err());
+            assert_eq!(w.recover().unwrap().seed, 1);
+            assert_eq!(Career::load(d).unwrap().seed, 1);
+            assert!(d.join(format!("unreadable-{n}.json")).symlink_metadata().is_ok());
+        }
+        assert_eq!(d.join("unreadable-1.json").metadata().unwrap().len(), LIMIT + 1);
+        assert_eq!(fs::read(outside).unwrap(), b"not ours");
+    });
+}

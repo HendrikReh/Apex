@@ -220,20 +220,23 @@ pub fn salvage(system: &System, rng: &mut Rng) -> Option<(Vec3, usize)> {
 }
 
 #[cfg(test)]
+pub(crate) fn clear_of_the_way(system: &System) {
+    let rocks = rocks(system).into_iter().map(|r| (r.at, r.size));
+    let relics = relics(system, Vec3::X).into_iter().map(|r| (r.at, r.craft.radius() * r.craft.scale()));
+    for (at, radius) in rocks.chain(relics) {
+        assert!(off_course(at) > radius + 60.0, "{}: something {radius:.0} m wide is {:.0} m from the way in", system.name, off_course(at));
+        assert!(at.length() > radius + 500.0, "{}: something stands at the station", system.name);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{career::SYSTEMS, galaxy::Galaxy};
 
     #[test]
     fn nothing_solid_stands_in_the_way() {
-        for system in &Galaxy::new(1984, SYSTEMS).systems {
-            let rocks = rocks(system).into_iter().map(|r| (r.at, r.size));
-            let relics = relics(system, Vec3::X).into_iter().map(|r| (r.at, r.craft.radius() * r.craft.scale()));
-            for (at, radius) in rocks.chain(relics) {
-                assert!(off_course(at) > radius + 60.0, "{}: something {radius:.0} m wide is {:.0} m from the way in", system.name, off_course(at));
-                assert!(at.length() > radius + 500.0, "{}: something stands at the station", system.name);
-            }
-        }
+        for system in &Galaxy::new(1984, SYSTEMS).systems { clear_of_the_way(system); }
     }
 
     #[test]

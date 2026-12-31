@@ -245,9 +245,10 @@ impl Career {
 
     // --- saving ---
 
-    pub fn folder() -> PathBuf {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        home.join("Library/Application Support/Apex")
+    /// Without a proper home, careers would end up wherever the game was started from.
+    pub fn folder(home: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
+        let home = home.map(PathBuf::from).filter(|h| h.is_absolute()).ok_or("HOME needs an absolute path")?;
+        Ok(home.join("Library/Application Support/Apex"))
     }
 
     #[cfg(test)]
@@ -278,6 +279,9 @@ pub(crate) fn scratch(test: impl FnOnce(&std::path::Path)) {
     test(&dir);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(test)]
+pub(crate) mod soak;
 
 #[cfg(test)]
 mod tests {

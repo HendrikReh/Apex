@@ -15,12 +15,17 @@ test:
     python3 tools/test_shoot.py
     python3 tools/test_benchmark.py
     python3 -B tools/test_assets.py
+    python3 -B tools/test_gates.py
 
 compatibility:
     env -u APEX_OLD_SAVE cargo test --locked -- compatibility saves_from_before_the_visitors a_career_survives_a_round_trip a_damaged_save a_seed_always_gives_the_same_drift
 
 audit:
     cargo audit --no-fetch --target-os macos --target-arch aarch64
+
+# Random careers and flights, twenty times as many as in `test`. APEX_SOAK_SEED=n cargo test soak repeats one.
+soak:
+    env -u APEX_OLD_SAVE -u APEX_SOAK_SEED APEX_SOAK=20 cargo test --locked soak -- --nocapture
 
 release:
     cargo build --locked --release
@@ -46,7 +51,7 @@ rebuild-models:
 
 verify: check lint test assets
 
-verify-full: verify audit scenarios
+verify-full: verify audit soak scenarios
 
 check-local: check
 clippy-local: lint
@@ -57,6 +62,7 @@ audit-local: audit
 assets-local: assets
 rebuild-models-local: rebuild-models
 replay-local: replay
+soak-local: soak
 scenarios-local: scenarios
 benchmark-local: benchmark
 verify-local: verify

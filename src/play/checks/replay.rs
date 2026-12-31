@@ -16,15 +16,15 @@ fn streams(state: &Traffic) -> Streams {
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
-struct Outcome {
+pub(super) struct Outcome {
     position: Vec3,
     velocity: Vec3,
     rotation: Quat,
-    shield: f32,
-    hull: f32,
+    pub(super) shield: f32,
+    pub(super) hull: f32,
     heat: f32,
-    fired: usize,
-    raiders: u32,
+    pub(super) fired: usize,
+    pub(super) raiders: u32,
     berths: u32,
     credits: i64,
     cargo: u32,
@@ -32,10 +32,10 @@ struct Outcome {
 }
 
 #[derive(Resource, Default)]
-struct Recorder {
-    playback: Option<Vec<Input>>,
-    inputs: Vec<Input>,
-    outcomes: Vec<Outcome>,
+pub(super) struct Recorder {
+    pub(super) playback: Option<Vec<Input>>,
+    pub(super) inputs: Vec<Input>,
+    pub(super) outcomes: Vec<Outcome>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,14 +49,14 @@ struct Recording {
     checkpoint: serde_json::Value,
 }
 
-fn controls(mut input: ResMut<Input>, mut tape: ResMut<Recorder>) {
+pub(super) fn controls(mut input: ResMut<Input>, mut tape: ResMut<Recorder>) {
     if let Some(recorded) = &tape.playback {
         *input = recorded.get(tape.inputs.len()).copied().unwrap_or_default();
     }
     tape.inputs.push(*input);
 }
 
-fn observe(mut tape: ResMut<Recorder>, player: Single<(&Transform, &Motion, &Ship), With<Player>>, life: Res<Life>, traffic: Res<Traffic>) {
+pub(super) fn observe(mut tape: ResMut<Recorder>, player: Single<(&Transform, &Motion, &Ship), With<Player>>, life: Res<Life>, traffic: Res<Traffic>) {
     let (at, motion, ship) = *player;
     tape.outcomes.push(Outcome {
         position: at.translation, velocity: motion.velocity, rotation: at.rotation,
@@ -116,7 +116,7 @@ fn run(hz: usize, source: Option<&Recording>) -> Recording {
     Recording { seed, settings, initial, inputs: tape.inputs, outcomes: tape.outcomes, buy, checkpoint: serde_json::to_value(life).unwrap() }
 }
 
-fn first_difference(a: &[Outcome], b: &[Outcome]) -> Option<usize> {
+pub(super) fn first_difference(a: &[Outcome], b: &[Outcome]) -> Option<usize> {
     a.iter().zip(b).position(|(x, y)| x != y).or_else(|| (a.len() != b.len()).then_some(a.len().min(b.len())))
 }
 

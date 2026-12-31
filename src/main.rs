@@ -1,10 +1,14 @@
 //! Apex: an original open-ended space trading and combat game.
 
+// Everything that leaves safe Rust has to say why it may.
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 mod about;
 mod adrift;
 mod career;
 mod combat;
 mod dev;
+mod diary;
 mod duty;
 mod effects;
 mod flight;
@@ -31,15 +35,15 @@ mod voice;
 mod warn;
 mod work;
 
+use std::path::{Path, PathBuf};
+
 use bevy::{asset::AssetPlugin, diagnostic::FrameTimeDiagnosticsPlugin, light::DirectionalLightShadowMap, prelude::*, window::{WindowResizeConstraints, WindowResolution}};
 
 /// Inside a .app bundle assets live in Contents/Resources; during development, next to Cargo.toml.
-fn asset_dir() -> String {
-    let bundled = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("Resources/assets")));
-    match bundled {
-        Some(p) if p.is_dir() => p.to_string_lossy().into_owned(),
-        _ => concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into(),
-    }
+/// The way there starts at the program. A path from the build would tell every player whose Mac it was.
+fn asset_dir(program: &Path) -> Option<PathBuf> {
+    let bundled = program.parent()?.parent()?.join("Resources/assets");
+    std::iter::once(bundled).chain(program.ancestors().skip(1).map(|d| d.join("assets"))).find(|p| p.is_dir())
 }
 
 fn main() {
@@ -54,9 +58,11 @@ fn main() {
         eprintln!("Apex view={} seed={seed}", dev.view.as_deref().unwrap_or("game"));
     }
     let first = dev.system.unwrap_or(galaxy::HOME);
+    // Bevy looks for the plain name next to Cargo.toml too, if cargo builds somewhere else.
+    let assets = std::env::current_exe().ok().and_then(|p| asset_dir(&p)).map_or("assets".into(), |p| p.to_string_lossy().into_owned());
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins.set(AssetPlugin { file_path: asset_dir(), ..default() }).set(WindowPlugin {
+        DefaultPlugins.set(AssetPlugin { file_path: assets, ..default() }).set(WindowPlugin {
             primary_window: Some(Window { title: "Apex".into(), visible: !testing, resolution: WindowResolution::new(1600, 900), resize_constraints: WindowResizeConstraints { min_width: 960.0, min_height: 600.0, ..default() }, ..default() }),
             // The game asks first, see `ui::closing`.
             close_when_requested: false,
@@ -116,5 +122,24 @@ fn leave(mut exits: MessageReader<AppExit>) {
         Some(AppExit::Error(code)) => std::process::exit(code.get().into()),
         Some(AppExit::Success) => std::process::exit(0),
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assets_are_found_from_the_program() {
+        career::scratch(|root| {
+            let near = |program: &str| asset_dir(&root.join(program)).map(|p| p.strip_prefix(root).unwrap().to_owned());
+            let folder = |name: &str| std::fs::create_dir_all(root.join(name)).unwrap();
+            folder("checkout/assets");
+            folder("checkout/dist/Apex.app/Contents/Resources/assets");
+            for program in ["checkout/target/release/apex", "checkout/target/debug/deps/apex-1"] {
+                assert_eq!(near(program).as_deref(), Some(Path::new("checkout/assets")));
+            }
+            assert_eq!(near("checkout/dist/Apex.app/Contents/MacOS/Apex").as_deref(), Some(Path::new("checkout/dist/Apex.app/Contents/Resources/assets")));
+        });
     }
 }

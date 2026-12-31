@@ -28,6 +28,7 @@ use crate::{
     about,
     adrift::Craft,
     dev::Run,
+    diary::{self, Diary, Task},
     career::{Career, Fitting, station::Order},
     flight::{self, Berth, Motion},
     market::{CAPTIVES, Counter, GOODS},
@@ -167,6 +168,8 @@ pub struct Front {
     saved_day: Option<f32>,
     /// Whether the details for a bug report made it to the clipboard. None before anyone asked.
     copied: Option<bool>,
+    /// What went wrong in this frame, until the diary picks it up.
+    pub troubles: Vec<(Task, std::io::ErrorKind)>,
 }
 
 impl Front {
@@ -262,12 +265,13 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Log>()
+            .init_resource::<Diary>()
             .add_systems(Startup, draw_glyphs)
             .add_systems(Last, trim_fonts.run_if(bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs(2))))
             .add_systems(Startup, pilots::startup)
             .add_systems(Update, pilots::type_name.before(Controls))
             .add_systems(OnEnter(Screen::Over), |mut front: ResMut<Front>| front.sheet = Sheet::None)
-            .add_systems(Update, copy_report.after(Controls).before(redraw))
+            .add_systems(Update, (diary::keep, write_report.pipe(copy_report)).chain().after(Controls).before(redraw))
             .add_systems(Update, (grab_mouse, title_camera, redraw, menu::paint, live_text, bars, alert, marks, scan, log, skins).chain().in_set(crate::play::clock::Present));
     }
 }
@@ -356,13 +360,12 @@ fn closing(mut asked: MessageReader<WindowCloseRequested>, front: Res<Front>, mu
     }
 }
 
-/// Puts what a bug report needs on the clipboard. It goes nowhere else.
+/// What a bug report needs, once the player asks for it. Everything in it is a number or one of our own words.
 #[allow(clippy::too_many_arguments)]
-fn copy_report(
+fn write_report(
     run: Res<Run>,
     mut todo: MessageReader<Do>,
-    mut front: ResMut<Front>,
-    mut clipboard: ResMut<Clipboard>,
+    front: Res<Front>,
     graphics: Option<Res<RenderAdapterInfo>>,
     picture: Option<Res<crate::picture::Picture>>,
     stats: Res<DiagnosticsStore>,
@@ -371,25 +374,34 @@ fn copy_report(
     life: Res<Life>,
     drift: Res<Drift>,
     pad: Res<Pad>,
-) {
+    (diary, time): (Res<Diary>, Res<Time<Real>>),
+) -> Option<String> {
     if !todo.read().any(|d| *d == Do::Report) || front.sheet != Sheet::About {
-        return;
+        return None;
     }
-    let mut more: Vec<_> = picture.map(|p| ("Picture", p.describe())).into_iter().collect();
+    let mode = if run.folder().is_none() { "test run" } else if front.pilots.training { "training" } else { "career" };
+    let mut more = vec![("Mode", format!("{mode}, {} build", if cfg!(debug_assertions) { "debug" } else { "release" }))];
+    more.extend(picture.map(|p| ("Picture", p.describe())));
     more.push(("Settings", settings.describe()));
     more.extend(pad.here.then(|| ("Controller", "connected".to_string())));
     // With the galaxy and the system, the place can be visited again.
-    let place = match screen.get() { Screen::Title => None, Screen::Flight => Some("in flight"), Screen::Docked => Some("at the station"), Screen::Over => Some("career over") };
-    more.extend(place.map(|at| ("Place", format!("galaxy {}, system {} ({}), day {:.0}, {at}", life.0.seed, life.0.system, drift.0.systems[life.0.system].name, life.0.day + 1.0))));
+    more.extend(diary::place(*screen.get()).map(|at| ("Place", format!("galaxy {}, system {} ({}), day {:.0}, {at}", life.0.seed, life.0.system, drift.0.systems[life.0.system].name, life.0.day + 1.0))));
+    more.extend(diary.lines(time.elapsed_secs()));
     let frame = stats.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|d| d.average());
-    let report = about::report(graphics.as_deref(), frame, &more);
+    Some(about::report(graphics.as_deref(), frame, &more))
+}
+
+/// The clipboard is the only way out.
+fn copy_report(In(report): In<Option<String>>, run: Res<Run>, mut front: ResMut<Front>, clipboard: Option<ResMut<Clipboard>>) {
+    let Some(report) = report else { return };
     front.copied = Some(if run.folder().is_none() {
         // Test runs keep their hands off the clipboard too.
         info!("report:\n{report}");
         true
     } else {
-        clipboard.set_text(report).inspect_err(|e| warn!("could not copy: {e:?}")).is_ok()
+        clipboard.is_some_and(|mut c| c.set_text(report).inspect_err(|e| warn!("could not copy: {e:?}")).is_ok())
     });
+    if front.copied == Some(false) { front.troubles.push((Task::Copy, std::io::ErrorKind::Other)); }
 }
 
 /// Menus stop the clock.

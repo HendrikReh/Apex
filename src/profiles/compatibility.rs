@@ -82,6 +82,28 @@ fn unreadable_and_future_pilots_never_become_blank_careers() {
 }
 
 #[test]
+fn odd_folders_and_oversized_metadata_never_become_pilots() {
+    scratch(|root| {
+        let (w, p) = create(root, "A", Level::Easy, &Career::new(1)).unwrap();
+        let metadata = w.dir.join("metadata.json");
+        drop(w);
+        let parent = root.join("careers");
+        for odd in ["0000000000000000", "00000000000000AA", "aa", ".new-9-9", ".deleted-9"] { fs::create_dir(parent.join(odd)).unwrap(); }
+        std::os::unix::fs::symlink(slot(root, p.id), slot(root, CareerId(77))).unwrap();
+        let list = catalog(root, Level::Easy).unwrap();
+        assert_eq!(list.entries.iter().map(|e| e.profile.id).collect::<Vec<_>>(), [p.id]);
+        assert!(resume(root, CareerId(77)).is_err());
+        assert!(delete(root, CareerId(77)).is_err());
+        let mut bytes = fs::read(&metadata).unwrap();
+        bytes.resize(4097, b' ');
+        fs::write(&metadata, bytes).unwrap();
+        let list = catalog(root, Level::Easy).unwrap();
+        assert_eq!((list.entries[0].status, list.entries[0].backup), (Status::Damaged, false));
+        assert!(resume(root, p.id).is_err());
+    });
+}
+
+#[test]
 fn damaged_index_cannot_hide_a_pilot_or_expand_the_name_limit() {
     scratch(|root| {
         let (w, mut profile) = create(root, "Test", Level::Normal, &Career::new(1)).unwrap();

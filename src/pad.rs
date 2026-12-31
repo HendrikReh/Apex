@@ -267,6 +267,7 @@ fn read(_main_thread: NonSendMarker, dev: Res<Dev>, windows: Query<&Window>, mut
         *kit = Kit { controller: found.clone(), awake: kit.awake.take(), ..default() };
     }
     let awake = windows.iter().any(|w| w.focused);
+    // SAFETY: a plain read on the main thread, see `_main_thread`.
     let now = match (pad.sim, found.and_then(|c| unsafe { c.extendedGamepad() })) {
         (Some(sim), _) => sim,
         (None, Some(real)) if awake => look(&real),
@@ -394,6 +395,7 @@ fn feel(
 
 /// SAFETY: call on the main thread.
 unsafe fn stiffen(trigger: &GCDualSenseAdaptiveTrigger, grip: Grip) {
+    // SAFETY: the caller is on the main thread. Positions rise and all numbers lie between 0 and 1, as the framework asks.
     unsafe {
         match grip {
             Grip::Loose => trigger.setModeOff(),
@@ -553,6 +555,7 @@ mod tests {
     /// Apple lets a program make up a controller. This one checks that each button ends up where it belongs.
     #[test]
     fn a_made_up_controller_reads_right() {
+        // SAFETY: nobody else knows this controller, and it never leaves this thread.
         unsafe {
             let made = GCController::controllerWithExtendedGamepad();
             let p = made.extendedGamepad().unwrap();

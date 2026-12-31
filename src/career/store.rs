@@ -56,6 +56,14 @@ fn history(dir: &Path) -> io::Result<Vec<u64>> {
     Ok(ids)
 }
 
+/// Keep what cannot be read. A rename also works for a file that is too large, a link or a folder.
+fn set_aside(dir: &Path) -> io::Result<()> {
+    let mut id = 1u64;
+    while dir.join(format!("unreadable-{id}.json")).symlink_metadata().is_ok() { id += 1; }
+    fs::rename(dir.join(PRIMARY), dir.join(format!("unreadable-{id}.json")))?;
+    sync(dir)
+}
+
 fn snapshot(dir: &Path, n: u64) -> PathBuf {
     dir.join(format!("previous-{n}.json"))
 }
@@ -92,30 +100,23 @@ impl Writer {
         let bytes = disk::encode(career)?;
         let mut ids = history(dir)?;
         let grouped = trade && self.last_trade.is_some_and(|t| t.elapsed() < GROUP);
-        match disk::read(&dir.join(PRIMARY), LIMIT) {
-            Ok(old) => match disk::decode(&old) {
-                Err(e) if recovering && e.kind() == ErrorKind::InvalidData => {
-                    let mut id = 1u64;
-                    while dir.join(format!("unreadable-{id}.json")).try_exists()? { id += 1; }
-                    replace(dir, &format!("unreadable-{id}.json"), &old)?;
+        match disk::read(&dir.join(PRIMARY), LIMIT).and_then(|old| disk::decode(&old).map(|_| old)) {
+            Ok(old) => {
+                if disk::version(&old)? < super::SAVE_VERSION as u64 && !dir.join(BEFORE).try_exists()? {
+                    replace(dir, BEFORE, &old)?;
                 }
-                Err(e) => return Err(e),
-                Ok(_) => {
-                    if disk::version(&old)? < super::SAVE_VERSION as u64 && !dir.join(BEFORE).try_exists()? {
-                        replace(dir, BEFORE, &old)?;
+                if old != bytes && !grouped {
+                    let next = ids.first().copied().unwrap_or(0).checked_add(1).ok_or_else(|| invalid("backup index"))?;
+                    for &id in ids.iter().skip(2) {
+                        if !snapshot(dir, id).symlink_metadata()?.is_file() { return Err(invalid("invalid backup")); }
                     }
-                    if old != bytes && !grouped {
-                        let next = ids.first().copied().unwrap_or(0).checked_add(1).ok_or_else(|| invalid("backup index"))?;
-                        for &id in ids.iter().skip(2) {
-                            if !snapshot(dir, id).symlink_metadata()?.is_file() { return Err(invalid("invalid backup")); }
-                        }
-                        if !ids.first().is_some_and(|&n| disk::read(&snapshot(dir,n), LIMIT).is_ok_and(|b| b == old)) {
-                            replace(dir, &format!("previous-{next}.json"), &old)?;
-                            ids.insert(0, next);
-                        }
+                    if !ids.first().is_some_and(|&n| disk::read(&snapshot(dir,n), LIMIT).is_ok_and(|b| b == old)) {
+                        replace(dir, &format!("previous-{next}.json"), &old)?;
+                        ids.insert(0, next);
                     }
                 }
-            },
+            }
+            Err(e) if recovering && e.kind() == ErrorKind::InvalidData => set_aside(dir)?,
             Err(e) if e.kind() == ErrorKind::NotFound && (recovering || ids.is_empty()) => {}
             Err(e) => return Err(e),
         }

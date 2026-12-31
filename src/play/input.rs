@@ -87,6 +87,29 @@ impl Input {
     }
 }
 
+#[cfg(test)]
+impl Input {
+    /// What a restless pilot does next: mostly the same as before, now and then something else.
+    pub(super) fn fidget(mut self, rng: &mut crate::galaxy::Rng) -> Self {
+        let held = &mut self.held;
+        if rng.below(20) == 0 { held.pitch = rng.range(-1.0, 1.0); }
+        if rng.below(20) == 0 { held.yaw = rng.range(-1.0, 1.0); }
+        if rng.below(40) == 0 { held.roll = rng.range(-1.0, 1.0); }
+        if rng.below(40) == 0 { held.throttle = rng.range(-0.6, 1.0); }
+        if rng.below(60) == 0 { held.strafe = Vec2::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)); }
+        if rng.below(50) == 0 { held.fire = !held.fire; }
+        if rng.below(120) == 0 { held.boost = !held.boost; }
+        if rng.below(120) == 0 { held.drift = !held.drift; }
+        self.mouse = if rng.below(4) == 0 { Vec2::new(rng.range(-0.05, 0.05), rng.range(-0.05, 0.05)) } else { Vec2::ZERO };
+        let mut now_and_then = |n| rng.below(n) == 0;
+        self.taps = Taps {
+            stop: now_and_then(600), cockpit: now_and_then(600), target: now_and_then(90), jump: now_and_then(900), pilot: now_and_then(900),
+            dump: now_and_then(1200), skip: false, interact: now_and_then(120), fire: now_and_then(200),
+        };
+        self
+    }
+}
+
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Contact {
     #[default]

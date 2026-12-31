@@ -54,7 +54,8 @@ Saved careers from 0.1.0 still load.
 - **Menus on the keyboard.** The arrow keys move from button to button and from system to system on the chart, Return
   presses, Tab turns the page.
 - “Copy for a Bug Report” in the About dialog puts version, system, graphics chip, frame time, settings and place on the
-  clipboard.
+  clipboard. It adds how evenly the last pictures came and the last few events, such as a jump, a stall or a save that
+  failed. Names, folders and files stay out, and nothing is kept after you quit.
 - Ships that blow up leave pieces behind.
 - Test views that play out boardings, escorts, bounties, robberies, salvage and meetings by themselves. They are listed at
   the top of `src/dev.rs`.
@@ -82,6 +83,7 @@ Saved careers from 0.1.0 still load.
 - Other ships use the same rules for hot lances, cooling and reloading as yours.
 - Flight now advances 60 times a second. Sustained fire keeps its cadence and heat at different frame rates.
 - A pilot can no longer bribe a patrol and buy a crate with one press of G. The boarding party comes first.
+- `just soak-local` plays random careers, flights and jumps in a row, and names the seed when something does not add up.
 - Local checks replay a fight, docking and trade at three frame rates. `just benchmark-local` measures nine workloads.
 
 - The Saltwing is now a blunt delta with four engines, and Burr, Drayman and Lantern have new models.
@@ -91,6 +93,7 @@ Saved careers from 0.1.0 still load.
 - You can berth while wanted. It counts as giving yourself up.
 - The market lists illegal goods only where someone sells them or you carry them.
 - The About dialog is shorter and names the address of the source code.
+- The key list under Controls also has K, which ends the lessons early.
 - The picture needs about a tenth less of the graphics chip, so it is sharper on large displays.
 - The project page, its film, the help page and the README show and explain all of this.
 - `AGENTS.md` is the one set of instructions for coding agents, and `CLAUDE.md` only imports it.
@@ -98,6 +101,10 @@ Saved careers from 0.1.0 still load.
 ### Fixed
 
 - Selling contraband to a guarded buyer no longer puts it on sale. The next bid still reflects the delivery.
+- Recover now also works when the damaged file is too large or not a regular file. It is set aside, not deleted.
+- `Apex.app` no longer contains the folder names and the account name of the Mac it was built on. The package script
+  stops if it finds any, or if the program could open a network connection.
+- Apex no longer starts without a home folder. It used to put careers wherever it was started from.
 - Fully repairing the hull can no longer prevent a save. Earlier repairs that rounded just above 100% still load.
 - A click from the previous screen can no longer buy cargo after launch or as a career opens.
 - A bolt hits the first ship or solid object in its path. Rocks and stations give cover. The approach lane stays clear.
