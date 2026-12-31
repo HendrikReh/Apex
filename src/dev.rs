@@ -3,7 +3,7 @@
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
 //!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-training, ui-practice, ui-duplicate, ui-new-career, ui-careers, ui-archive, ui-rename, ui-recovery, ui-delete, ui-save-failed, ui-retire-failed, ui-pause, ui-market, ui-debts, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
-//!                          ui-lesson, ui-flight, ui-cockpit, ui-fight, ui-heavy (eight raiders), ui-cover (a warden behind the station), ui-tour (buys, launches, jumps, berths and sells),
+//!                          ui-lesson, ui-flight, ui-cockpit, ui-fight, ui-heavy (eight raiders), ui-cover (a warden behind the station), ui-station-hit (rams the station twice, then fires at it), ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
 //!                          ui-nav (mouse and keys through station and chart), ui-shuttle (cancel and retry between two systems),
@@ -406,7 +406,7 @@ pub fn walk(
                 front.retired = view == "ui-retired";
                 next.set(Screen::Over);
             }
-            ("ui-flight" | "ui-fight" | "ui-heavy" | "ui-cover" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn" | "ui-raid", 1) => { out.write(Do::Launch); }
+            ("ui-flight" | "ui-fight" | "ui-heavy" | "ui-cover" | "ui-station-hit" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn" | "ui-raid", 1) => { out.write(Do::Launch); }
             // Everyone at once, by the real way in. APEX_SYSTEM is the kind of visitor: 0, 1 or 2.
             ("ui-come", 1) => {
                 life.0.writs.private = 900;
@@ -549,6 +549,17 @@ pub fn walk(
                 target.0 = Some(spawn_ship(&mut commands, &models, &fx, Pilot::stock(Side::Warden, 1.0), behind, Vec3::ZERO));
                 hands.throttle = 0.0;
                 hands.auto = Some(Stick { fire: true, ..default() });
+            }
+            ("ui-station-hit", 2) => traffic.raid_in = f32::MAX,
+            // Two runs at full throttle, at 2 and 5.6 s, then a calm place to shoot from at 8.8 s.
+            ("ui-station-hit", 3 | 12 | 20) => {
+                let Some((me, ..)) = ships.iter().find(|s| *s.3 == Side::Player) else { return };
+                let centre = crate::scene::STATION;
+                let ramming = step < 20;
+                let at = Transform::from_translation(centre + Vec3::new(200.0, 26.0, 36.0) * if ramming { 1.6 } else { 1.0 }).looking_at(centre, Vec3::Y);
+                commands.entity(me).insert((at, Motion { velocity: if ramming { at.forward() * 160.0 } else { Vec3::ZERO }, ..default() }));
+                hands.throttle = if ramming { 1.0 } else { 0.0 };
+                hands.auto = Some(Stick { throttle: hands.throttle, fire: !ramming, ..default() });
             }
             ("ui-fight" | "ui-heavy", 3) => {
                 let Ok((me, _)) = player.single() else { return };

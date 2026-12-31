@@ -116,6 +116,12 @@ impl Ship {
         soaked >= damage
     }
 
+    /// A hard crash goes through the bones of the ship. The shield stops half of it at best.
+    pub fn crash(&mut self, damage: f32) {
+        self.hurt(damage * 0.5, None);
+        self.hull -= damage * 0.5;
+    }
+
     pub fn recover(&mut self, dt: f32) {
         self.rest = (self.rest - dt).max(0.0);
         if self.rest == 0.0 {
@@ -155,6 +161,16 @@ mod tests {
         ship.recover(1.0);
         assert_eq!(ship.shield_share(), 0.1);
         assert_eq!(Ship::new(Loadout::Stock(ShipId::Reeds), 0.0).shield_share(), 0.0);
+    }
+
+    #[test]
+    fn a_shield_stops_no_more_than_half_a_crash() {
+        let mut ship = Ship::new(Loadout::Stock(ShipId::Saltwing), 1.0);
+        ship.crash(56.0);
+        assert_eq!((ship.shield(), ship.hull(), ship.rest()), (52.0, 72.0, 4.0));
+        ship.drain_shield();
+        ship.crash(40.0);
+        assert_eq!((ship.shield(), ship.hull()), (0.0, 32.0));
     }
 
     #[test]

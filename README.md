@@ -86,6 +86,7 @@ or below you something is.
 It reaches 5,000 metres, and 1,500 while somebody is after you. It has no names, T gives you those, and it leaves out rocks.
 
 Rocks and station structures stop lance fire. A clear shot through the approach lane still counts.
+Hit a station faster than 45 and half of the damage goes past the shield.
 Your shield starts charging four seconds after the last hit. The hull needs repairs.
 
 Above the bars the ship says what is wrong: lances too hot, with the seconds until they fire again, shield down or charging,
@@ -146,6 +147,10 @@ The station shows what you owe and who is after you.
 - **Old writ** is the price from an earlier career. It counts towards both thresholds until cleared. Payment and
   release reduce it first. A headhunter can carry it too.
 
+Stations mind being hit. Each visit they forgive four of your bolts and one dent. The fifth bolt adds 400 credits to your
+criminal debt and sends the wardens after you, and each further dent costs 150. Bolts do not count while you have an enemy
+targeted. Lawless stations ask for a quarter and have no wardens. During the lessons there is no bill for dents.
+
 At 2,000 credits of criminal debt and old writs combined you are an outlaw. Raiders take you for one of theirs
 and wardens in orderly systems shoot on sight. Angering a patrol can also get you chased for a single visit.
 
@@ -173,7 +178,7 @@ successful save. If retirement fails, you can retry or keep playing.
 | `src/profiles.rs`, `src/ui/pilots.rs` | Import, list and manage pilots, keep difficulty and separate training |
 | `tests/fixtures/`, `src/career/store/compatibility.rs`, `src/profiles/compatibility.rs`, `src/ui/checks.rs` | Historical examples, storage tests and menu checks |
 | `src/folk.rs` | Who is out there, who fights whom, and what can be learnt about the visitors |
-| `src/work.rs`, `src/law.rs`, `src/duty.rs` | Jobs, offences, boarding, convoys and settlement |
+| `src/work.rs`, `src/law.rs`, `src/duty.rs` | Jobs, offences, dents in stations, boarding, convoys and settlement |
 | `src/flight.rs`, `src/play.rs`, `src/play/helm.rs` | Flight rules, shared schedule, pilots and collisions |
 | `src/play/clock.rs`, `src/play/input.rs` | Flight permissions, controls, 60 Hz simulation and smooth motion between ticks |
 | `src/play/docking.rs`, `src/play/encounters.rs` | Berthing, jumps and passing traffic |

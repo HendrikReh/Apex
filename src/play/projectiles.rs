@@ -7,7 +7,8 @@ use crate::law::Offence;
 /// Exact ties favour cover. The entity breaks ties between coincident hulls independently of query order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Hit {
-    Cover,
+    Station,
+    Rock,
     Hull(Entity),
 }
 
@@ -55,9 +56,9 @@ pub(super) fn shots(
         let from = at.translation;
         let to = from + shot.velocity * travel;
         let mut first = Impact::default();
-        first.consider(solid::strike(system.harbour(), from - STATION, to - STATION), Hit::Cover);
+        first.consider(solid::strike(system.harbour(), from - STATION, to - STATION), Hit::Station);
         for (rock, r) in &rocks {
-            first.consider(flight::strike(from, to, rock.translation, r.radius * 0.9), Hit::Cover);
+            first.consider(flight::strike(from, to, rock.translation, r.radius * 0.9), Hit::Rock);
         }
         let quarrel = traffic.quarrel();
         for (who, ship_at, _, side, ship, pose) in &ships {
@@ -79,6 +80,21 @@ pub(super) fn shots(
         let place = from.lerp(to, t);
         let Hit::Hull(who) = hit else {
             burst(&mut commands, &fx, place, Vec3::ZERO, &fx.hot, 4, 20.0, 0.4);
+            if hit == Hit::Station {
+                cues.write(Cue::Hit(place));
+            }
+            if hit == Hit::Station && shot.side == Side::Player {
+                // Who aims at an enemy may miss. The station has seen worse.
+                let fighting = target.0.and_then(|t| ships.get(t).ok()).is_some_and(|(_, _, _, side, ship, _)| !ship.destroyed() && enemies(*side, Side::Player, quarrel));
+                match traffic.law.shell(&mut life.0, system.order, fighting) {
+                    Some(Offence::Warning) => note(&mut notes, "That was the station. Mind where you shoot."),
+                    Some(Offence::Charged { wanted }) => {
+                        note(&mut notes, if wanted { "You fired on a station. The wardens want a word, and there is a price on you." } else { "You fired on a station. Out here, nobody writes it down for long." });
+                        if wanted { cues.write(Cue::Say(Line::Price)); }
+                    }
+                    Some(Offence::LostTrust) | None => {}
+                }
+            }
             continue;
         };
         let (_, ship_at, motion, side, mut ship, pose) = ships.get_mut(who).expect("hit selected from this query");
@@ -121,9 +137,11 @@ mod tests {
             let mut first = Impact::default();
             for hit in order { first.consider(Some(0.5), hit); }
             assert_eq!(first.0, Some((0.5, a.min(b))));
-            first.consider(Some(0.5), Hit::Cover);
-            first.consider(Some(0.5), a);
-            assert_eq!(first.0, Some((0.5, Hit::Cover)));
+            for cover in [Hit::Rock, Hit::Station] {
+                first.consider(Some(0.5), cover);
+                first.consider(Some(0.5), a);
+                assert_eq!(first.0, Some((0.5, cover)));
+            }
         }
     }
 }

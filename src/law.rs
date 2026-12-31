@@ -1,4 +1,4 @@
-//! Patrol decisions and the consequences of firing on a ship during one visit.
+//! Patrol decisions and the consequences of firing on a ship or a station, or ramming one, during one visit.
 
 use crate::{career::{Career, Search}, folk::Side, market::LAWLESS};
 
@@ -8,10 +8,24 @@ pub struct Law {
     kin: bool,
     fired: bool,
     strays: u8,
+    /// Bolts that went into the station.
+    shelled: u8,
+    /// When the pilot last rammed the station, on the clock of this visit.
+    rammed: Option<f32>,
 }
+
+/// How many bolts a ship or a station puts up with.
+const STRAYS: u8 = 4;
+/// What a station charges for a dent.
+const DENT: i64 = 150;
+/// One crash can touch several times.
+const CRASH: f32 = 2.0;
 
 #[derive(Debug, PartialEq)]
 pub enum Offence { LostTrust, Warning, Charged { wanted: bool } }
+
+#[derive(Debug, PartialEq)]
+pub enum Dent { Warning, Billed { sum: i64, owed: i64 } }
 
 #[derive(Debug, PartialEq)]
 pub enum Escape { Hail, Boarding }
@@ -34,7 +48,7 @@ impl Law {
             return Some(Offence::LostTrust);
         }
         if !victim.lawful() || self.fired { return None; }
-        if !aimed && self.strays < 4 {
+        if !aimed && self.strays < STRAYS {
             self.strays += 1;
             return (self.strays == 1).then_some(Offence::Warning);
         }
@@ -42,6 +56,25 @@ impl Law {
         self.wanted = order >= LAWLESS;
         life.crime(250, order);
         Some(Offence::Charged { wanted: self.wanted })
+    }
+
+    /// The fifth bolt into the station counts, once per visit. In a fight nobody counts.
+    pub fn shell(&mut self, life: &mut Career, order: f32, fighting: bool) -> Option<Offence> {
+        if fighting || self.shelled > STRAYS { return None; }
+        self.shelled += 1;
+        if self.shelled <= STRAYS { return (self.shelled == 1).then_some(Offence::Warning); }
+        self.wanted = order >= LAWLESS;
+        life.crime(400, order);
+        Some(Offence::Charged { wanted: self.wanted })
+    }
+
+    /// The first dent is a warning, the next ones cost money. Someone still learning to fly only gets the warning.
+    pub fn ram(&mut self, life: &mut Career, order: f32, now: f32, learning: bool) -> Option<Dent> {
+        if self.rammed.is_some_and(|last| now - last < CRASH) { return None; }
+        let first = self.rammed.replace(now).is_none();
+        if first || learning { return first.then_some(Dent::Warning); }
+        let sum = if order < LAWLESS { DENT / 4 } else { DENT };
+        Some(Dent::Billed { sum, owed: life.bill(sum) })
     }
 
     pub fn evade<T>(&mut self, check: &mut Check<T>, life: &mut Career, order: f32) -> Option<Escape> {
@@ -209,6 +242,56 @@ mod tests {
         assert_eq!(life.writs.due(), 250);
         assert_eq!(law.berth(&mut life, 0.3), Some(250));
         assert_eq!((life.writs.due(), life.ship.stored_hull(), life.record.berths, law.wanted()), (0, 0.3, 1, false));
+    }
+
+    #[test]
+    fn the_fifth_bolt_into_a_station_is_charged_once() {
+        for (order, price) in [(0.9, 400), (LAWLESS, 400), (0.1, 100)] {
+            let (mut life, mut law) = (Career::new(1), Law::default());
+            for _ in 0..20 { assert_eq!(law.shell(&mut life, order, true), None, "a fight at the door is not a crime"); }
+            for n in 1..=4 {
+                assert_eq!(law.shell(&mut life, order, false), (n == 1).then_some(Offence::Warning));
+            }
+            assert_eq!((life.writs.due(), law.wanted()), (0, false));
+            let wanted = order >= LAWLESS;
+            assert_eq!(law.shell(&mut life, order, false), Some(Offence::Charged { wanted }));
+            for _ in 0..300 { assert_eq!(law.shell(&mut life, order, false), None); }
+            assert_eq!((life.writs.criminal, life.credits, law.wanted()), (price, 600, wanted));
+        }
+    }
+
+    #[test]
+    fn bolts_into_ships_and_stations_are_counted_apart() {
+        let (mut life, mut law) = (Career::new(1), Law::default());
+        for _ in 0..4 {
+            law.hit(&mut life, 0.9, Side::Hauler, false);
+            law.shell(&mut life, 0.9, false);
+        }
+        assert_eq!(life.writs.due(), 0);
+        law.shell(&mut life, 0.9, false);
+        assert_eq!(law.hit(&mut life, 0.9, Side::Hauler, false), Some(Offence::Charged { wanted: true }));
+        assert_eq!(life.writs.due(), 650);
+    }
+
+    #[test]
+    fn one_crash_is_one_dent_and_only_the_first_is_free() {
+        let (mut life, mut law) = (Career::new(1), Law::default());
+        assert_eq!(law.ram(&mut life, 0.9, 10.0, false), Some(Dent::Warning));
+        assert_eq!(law.ram(&mut life, 0.9, 11.9, false), None);
+        assert_eq!(law.ram(&mut life, 0.9, 12.0, false), Some(Dent::Billed { sum: 150, owed: 0 }));
+        assert_eq!(law.ram(&mut life, 0.1, 14.0, false), Some(Dent::Billed { sum: 37, owed: 0 }));
+        assert_eq!((life.credits, life.writs.due(), law.wanted()), (413, 0, false));
+        life.credits = 60;
+        assert_eq!(law.ram(&mut life, 0.9, 16.0, false), Some(Dent::Billed { sum: 150, owed: 90 }));
+        assert_eq!((life.credits, life.writs.criminal), (0, 90));
+    }
+
+    #[test]
+    fn nobody_is_billed_while_learning_to_fly() {
+        let (mut life, mut law) = (Career::new(1), Law::default());
+        for n in 0..5 { assert_eq!(law.ram(&mut life, 0.9, n as f32 * 5.0, true), (n == 0).then_some(Dent::Warning)); }
+        assert_eq!((life.credits, life.writs.due()), (600, 0));
+        assert_eq!(law.ram(&mut life, 0.9, 30.0, false), Some(Dent::Billed { sum: 150, owed: 0 }), "the warning was heard");
     }
 
     #[test]

@@ -138,9 +138,18 @@ fn fly(time: Res<Time<Simulation>>, mut ships: Query<(&mut Transform, &mut Motio
     }
 }
 
-/// Rocks and the station are hard.
-fn bump(drift: Res<Drift>, life: Res<Life>, mut ships: Query<(&mut Transform, &mut Motion, &mut Ship, Has<Player>)>, rocks: Query<(&Transform, &Rock), Without<Ship>>, mut cues: MessageWriter<Cue>) {
-    let harbour = drift.0.systems[life.0.system].harbour();
+/// Rocks and the station are hard. The station also minds.
+fn bump(
+    drift: Res<Drift>,
+    mut life: ResMut<Life>,
+    mut traffic: ResMut<Traffic>,
+    mut ships: Query<(&mut Transform, &mut Motion, &mut Ship, Has<Player>)>,
+    rocks: Query<(&Transform, &Rock), Without<Ship>>,
+    mut cues: MessageWriter<Cue>,
+    mut notes: MessageWriter<Note>,
+) {
+    let system = &drift.0.systems[life.0.system];
+    let harbour = system.harbour();
     for (mut at, mut motion, mut ship, mine) in &mut ships {
         let mut push = None;
         for (rock, r) in &rocks {
@@ -151,7 +160,8 @@ fn bump(drift: Res<Drift>, life: Res<Life>, mut ships: Query<(&mut Transform, &m
             }
         }
         let (out, gap) = solid::nearest(harbour, at.translation - STATION);
-        if gap < ship.radius() * 0.6 {
+        let station = gap < ship.radius() * 0.6;
+        if station {
             push = Some((out, ship.radius() * 0.6 - gap));
         }
         let Some((normal, depth)) = push else { continue };
@@ -160,10 +170,23 @@ fn bump(drift: Res<Drift>, life: Res<Life>, mut ships: Query<(&mut Transform, &m
         if into > 0.0 {
             motion.velocity += normal * into * 1.5;
             if into > 18.0 {
-                ship.hurt(into * 0.35, None);
+                // As fast as a cradle still takes a ship, a touch is only a touch.
+                let ram = station && into > flight::CLAMP_SPEED;
+                if ram { ship.crash(into * 0.35); } else { ship.hurt(into * 0.35, None); }
                 cues.write(Cue::Hit(at.translation));
                 if mine {
                     cues.write(Cue::Hurt);
+                }
+                if ram && mine && !ship.destroyed() {
+                    let (now, learning) = (traffic.clock, traffic.calm);
+                    match traffic.law.ram(&mut life.0, system.order, now, learning) {
+                        Some(Dent::Warning) => note(&mut notes, "Mind the paintwork. The next dent goes on your bill."),
+                        Some(Dent::Billed { sum, owed }) => {
+                            note(&mut notes, if owed > 0 { format!("The station bills you {sum} credits for the dent. You are {owed} short, and the wardens will remember.") } else { format!("The station bills you {sum} credits for the dent.") });
+                            cues.write(Cue::Deny);
+                        }
+                        None => {}
+                    }
                 }
             }
         }

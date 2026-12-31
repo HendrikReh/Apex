@@ -35,11 +35,11 @@ Run [the local checks](testing.md) after changes. Follow the [regeneration instr
 
 | Balance | Source | Effect | Cleared by |
 | --- | --- | --- | --- |
-| Criminal | Attacks on lawful ships, robbery, evasion, witnessed dumping, rejected bribes and unpaid fines | Patrol interest and outlaw threshold | Payment, surrender or voluntary release |
+| Criminal | Attacks on lawful ships and stations, unpaid bills for dents, robbery, evasion, witnessed dumping, rejected bribes and unpaid fines | Patrol interest and outlaw threshold | Payment, surrender or voluntary release |
 | Private | 25 per raider the pilot destroys | Hunter threshold | Defeating the hunter who carries the writ |
 | Legacy | The old `price` from an earlier checkpoint | Both thresholds | Either route, once |
 
-[Outlaw status](../src/career/writs.rs) starts at 2,000 due to the wardens. It affects arrival, raider allegiance and eligibility for raider rewards. [Local hostility](../src/law.rs) lasts one visit. A fifth stray hit or an aimed shot can turn a patrol hostile well below the threshold. [Hunters](../src/play/encounters.rs) may arrive from 400 in combined private and legacy claims. A hunter carries the amount offered on arrival. A later kill adds 25 to the next writ.
+[Outlaw status](../src/career/writs.rs) starts at 2,000 due to the wardens. It affects arrival, raider allegiance and eligibility for raider rewards. [Local hostility](../src/law.rs) lasts one visit. A fifth stray hit, an aimed shot or a fifth bolt into the station can turn a patrol hostile well below the threshold. Stations count bolts and dents apart from hits on ships, also for one visit. [Hunters](../src/play/encounters.rs) may arrive from 400 in combined private and legacy claims. A hunter carries the amount offered on arrival. A later kill adds 25 to the next writ.
 
 Station payment requires the entire amount due. Surrender means a search, then payment as far as the purse allows. A voluntary release earns 120 and reduces debt by up to 500 per person. All three settle the legacy balance first. See [historical saves](persistence.md).
 

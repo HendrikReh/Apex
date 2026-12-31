@@ -40,7 +40,7 @@ fn the_nearer_of_two_overlapping_hulls_wins_in_either_spawn_order() {
 }
 
 #[test]
-fn station_stops_a_bolt_without_a_crime_and_leaves_the_lane_open() {
+fn station_stops_a_stray_bolt_without_a_crime_and_leaves_the_lane_open() {
     for hz in [30, 60, 120] {
         let (mut app, _) = flight();
         let world = app.world_mut();
@@ -59,6 +59,144 @@ fn station_stops_a_bolt_without_a_crime_and_leaves_the_lane_open() {
         assert_eq!(w.resource::<Life>().0.writs.due(), 0);
         assert_eq!(w.query::<&Spark>().iter(w).count(), 4);
     }
+}
+
+/// What the pilot was told since the last look.
+fn notes(app: &mut App) -> Vec<String> {
+    app.world_mut().resource_mut::<Messages<Note>>().drain().map(|n| n.0).collect()
+}
+
+/// Fire into the middle of the station, one bolt per tick, and collect what the pilot reads.
+fn shell(app: &mut App, bolts: usize, side: Side) -> Vec<String> {
+    let mut read = vec![];
+    for _ in 0..bolts {
+        let w = app.world_mut();
+        let system = w.resource::<Life>().0.system;
+        let harbour = w.resource::<Drift>().0.systems[system].harbour();
+        let (from, to) = (Vec3::X * 280.0, Vec3::NEG_X * 280.0);
+        let wall = from.lerp(to, solid::strike(harbour, from, to).unwrap());
+        let shot = bolt(w, STATION + wall + Vec3::X * 5.0, Vec3::NEG_X * SHOT_SPEED, side);
+        tick(app);
+        assert!(app.world().get::<Shot>(shot).is_none());
+        read.extend(notes(app));
+    }
+    read
+}
+
+#[test]
+fn firing_on_a_station_is_a_crime_from_the_fifth_bolt_on() {
+    for (order, price, wanted) in [(0.9, 400, true), (0.1, 100, false)] {
+        let (mut app, _) = flight();
+        let w = app.world_mut();
+        w.resource_mut::<Traffic>().calm = true;
+        w.resource_mut::<Drift>().0.systems[HOME].order = order;
+        let mut sound = w.resource_mut::<Messages<Cue>>().get_cursor_current();
+        assert_eq!(shell(&mut app, 4, Side::Player), ["That was the station. Mind where you shoot."]);
+        assert!(sound.read(app.world().resource::<Messages<Cue>>()).any(|c| matches!(c, Cue::Hit(_))));
+        assert_eq!(app.world().resource::<Life>().0.writs.due(), 0);
+        let read = shell(&mut app, 6, Side::Player);
+        assert!(read.len() == 1 && read[0].starts_with("You fired on a station."), "{read:?}");
+        let w = app.world();
+        assert_eq!((w.resource::<Life>().0.writs.criminal, w.resource::<Traffic>().law.wanted()), (price, wanted));
+    }
+}
+
+#[test]
+fn a_fight_at_the_door_and_other_peoples_bolts_are_forgiven() {
+    let (mut app, _) = flight();
+    let w = app.world_mut();
+    w.resource_mut::<Traffic>().calm = true;
+    w.resource_mut::<Drift>().0.systems[HOME].order = 0.9;
+    assert!(shell(&mut app, 10, Side::Raider).is_empty());
+    let foe = target(app.world_mut(), Side::Raider, AWAY);
+    app.world_mut().resource_mut::<Target>().0 = Some(foe);
+    assert!(shell(&mut app, 10, Side::Player).is_empty());
+    // A lawful ship in the crosshair is no excuse.
+    let friend = target(app.world_mut(), Side::Hauler, AWAY * 2.0);
+    app.world_mut().resource_mut::<Target>().0 = Some(friend);
+    assert_eq!(shell(&mut app, 5, Side::Player).len(), 2);
+    assert_eq!(app.world().resource::<Life>().0.writs.due(), 400);
+}
+
+#[test]
+fn bolts_into_rocks_never_count() {
+    let (mut app, _) = flight();
+    let w = app.world_mut();
+    w.spawn((Rock::default(), Transform::from_translation(AWAY + Vec3::Z * 10.0))).get_mut::<Rock>().unwrap().radius = 3.0;
+    for _ in 0..10 {
+        let shot = bolt(app.world_mut(), AWAY, Vec3::Z * SHOT_SPEED, Side::Player);
+        tick(&mut app);
+        assert!(app.world().get::<Shot>(shot).is_none());
+        assert!(notes(&mut app).is_empty());
+    }
+    assert_eq!(app.world().resource::<Life>().0.writs.due(), 0);
+}
+
+/// Touch the station head-on at this speed, sliding without thrust, and read what the pilot is told.
+fn ram(app: &mut App, who: Entity, speed: f32) -> Vec<String> {
+    let w = app.world_mut();
+    w.resource_mut::<Hands>().auto = Some(Stick { drift: true, ..default() });
+    let system = w.resource::<Life>().0.system;
+    let harbour = w.resource::<Drift>().0.systems[system].harbour();
+    let mut at = Vec3::X * 290.0;
+    let reach = w.get::<Ship>(who).unwrap().radius() * 0.6;
+    let mut out = Vec3::X;
+    for _ in 0..200 {
+        let (way, gap) = solid::nearest(harbour, at);
+        (out, at) = (way, at - way * (gap - reach));
+    }
+    w.entity_mut(who).insert((Transform::from_translation(STATION + at), Motion { velocity: -out * speed, ..default() }));
+    tick(app);
+    if let Some(motion) = app.world().get::<Motion>(who) {
+        assert!(motion.velocity.dot(out) > 0.0, "thrown back, not through");
+    }
+    notes(app)
+}
+
+#[test]
+fn a_hard_crash_reaches_the_hull_and_a_touch_does_not() {
+    for (speed, shield, hull) in [(44.9, 80.0 - 44.9 * 0.35, 100.0), (160.0, 52.0, 72.0), (340.0, 20.5, 40.5)] {
+        let (mut app, me) = flight();
+        app.world_mut().resource_mut::<Traffic>().calm = true;
+        let read = ram(&mut app, me, speed);
+        let ship = app.world().get::<Ship>(me).unwrap();
+        assert!((ship.shield() - shield).abs() < 0.3 && (ship.hull() - hull).abs() < 0.3, "{speed}: {} {}", ship.shield(), ship.hull());
+        assert_eq!(read.len(), (speed > 45.0) as usize, "{read:?}");
+    }
+}
+
+#[test]
+fn only_the_pilot_pays_for_dents_and_only_from_the_second_on() {
+    for (order, sum) in [(0.9, 150), (0.1, 37)] {
+        let (mut app, me) = flight();
+        app.world_mut().resource_mut::<Drift>().0.systems[HOME].order = order;
+        let other = target(app.world_mut(), Side::Hauler, AWAY);
+        assert!(ram(&mut app, other, 100.0).is_empty());
+        assert_eq!(ram(&mut app, me, 100.0), ["Mind the paintwork. The next dent goes on your bill."]);
+        assert!(ram(&mut app, me, 100.0).is_empty(), "the same crash");
+        app.world_mut().resource_mut::<Traffic>().clock += 2.0;
+        assert_eq!(ram(&mut app, me, 60.0), [format!("The station bills you {sum} credits for the dent.")]);
+        assert_eq!(app.world().resource::<Life>().0.credits, 600 - sum);
+        app.world_mut().resource_mut::<Life>().0.credits = 7;
+        app.world_mut().resource_mut::<Traffic>().clock += 2.0;
+        assert!(ram(&mut app, me, 60.0)[0].contains(&format!("You are {} short", sum - 7)));
+        let life = &app.world().resource::<Life>().0;
+        assert_eq!((life.credits, life.writs.criminal), (0, sum - 7));
+        assert!(!app.world().resource::<Traffic>().law.wanted());
+    }
+}
+
+#[test]
+fn nobody_bills_a_wreck() {
+    let (mut app, me) = flight();
+    ram(&mut app, me, 60.0);
+    let w = app.world_mut();
+    w.resource_mut::<Traffic>().clock += 5.0;
+    w.get_mut::<Ship>(me).unwrap().damage_hull(80.0);
+    let read = ram(&mut app, me, 160.0);
+    assert!(app.world().get::<Ship>(me).is_none_or(Ship::destroyed));
+    assert!(!read.iter().any(|n| n.contains("bills you")), "{read:?}");
+    assert_eq!(app.world().resource::<Life>().0.credits, 600);
 }
 
 #[test]

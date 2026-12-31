@@ -23,7 +23,7 @@ use crate::{
     effects::{Ball, Blast, Flame, explode, lathe, ripple},
     career::{Career, Fitting, Jump, Refusal, settlement::Loss},
     duty::{self, Claims, Errand, Quarry, Ward},
-    law::{Check, Law},
+    law::{Check, Dent, Law},
     flight::{self, Berth, Foe, Handling, LANE, Mind, Motion, Stick},
     folk::{Quarrel, Side, VISITORS, WORTH_IT, enemies, haunt},
     galaxy::{Galaxy, Rng},

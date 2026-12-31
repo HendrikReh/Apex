@@ -65,6 +65,9 @@ Saved careers from 0.1.0 still load.
 - Long flights release unused font textures as the instrument readings change.
 - Picking a star keeps the chart buttons in place. Changing desks keeps the station controls in place.
 - Local benchmark reports keep short samples and continue after a failed case. An incomplete run still fails.
+- **Stations mind being hit.** Hit one faster than 45 and half of the damage goes past the shield. The first dent of a visit is
+  a warning, each further one costs 150 credits. The fifth bolt you put into a station adds 400 credits to your criminal
+  debt and brings the wardens, unless you have an enemy targeted. Lawless stations ask for a quarter.
 - The station lists criminal debt, private bounties and old writs separately. Bringing down raiders can attract
   a headhunter without making you an outlaw. Defeating the hunter clears the amount on that writ.
 - The hold counts rescued people separately. Wardens fine you only for those you bought.

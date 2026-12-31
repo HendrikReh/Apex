@@ -59,7 +59,9 @@ The test uses the same executable and platform for recording and playback. It ex
 
 Run `just test-local` for the [combat tests](../src/play/checks/combat.rs) and [station catalogue checks](../src/solid.rs). They exercise overlapping targets in both spawn orders, cover in front of and behind a ship, a moving crossing, lifetime limits, protected allies, difficulty and the open docking lane. The cadence test equips a raider with the player's reload interval and handling. At 30, 60 and 120 Hz, both fire on ticks 1 and 8 after idling, fire 19 times in two seconds and recover from the same forced overheat. Another test checks that an exact tie goes to cover.
 
-After a release build, run `APEX_BIN=./target/release/apex tools/shoot.sh 7,12 ui-cover ui-fight`. In the first view the pilot fires at a warden behind the home station. Check the target's shield, the sparks on the station and the absence of a penalty. The second view exercises open combat. These pictures supplement the assertions about damage, cargo and legal consequences.
+After a release build, run `APEX_BIN=./target/release/apex tools/shoot.sh 7,12 ui-cover ui-fight`. In the first view the pilot fires at a warden behind the home station. Check the target's shield, the sparks on the station and the warning after the first bolt. The fifth brings the penalty, because a warden is no enemy. The second view exercises open combat. These pictures supplement the assertions about damage, cargo and legal consequences.
+
+Run `APEX_BIN=./target/release/apex tools/shoot.sh 5,8,11 ui-station-hit` for the consequences of hitting a station. The log must show the warning and the bill for a dent, then the warning and the penalty for firing.
 
 ## Rules and plugin order
 

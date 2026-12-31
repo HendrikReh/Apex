@@ -106,7 +106,7 @@ pub fn strike(from: Vec3, to: Vec3, centre: Vec3, radius: f32) -> Option<f32> {
 #[cfg(test)]
 const CRADLE: Vec3 = Vec3::new(0.0, 0.0, -150.0);
 pub const LANE: Vec3 = Vec3::new(0.0, 0.0, -900.0);
-const CLAMP_SPEED: f32 = 45.0;
+pub const CLAMP_SPEED: f32 = 45.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Berth {

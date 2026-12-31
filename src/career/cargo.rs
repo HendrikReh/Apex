@@ -93,9 +93,7 @@ impl Career {
             }
         }
         found.rescued = self.release();
-        let paid = found.fine.min(self.credits);
-        self.credits -= paid;
-        self.writs.criminal += found.fine - paid;
+        self.bill(found.fine);
         found
     }
 

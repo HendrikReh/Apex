@@ -44,6 +44,14 @@ impl Career {
         self.writs.criminal += if order < LAWLESS { charge / 4 } else { charge };
     }
 
+    /// Take what the purse holds now. The rest stands against the pilot. Return how much that is.
+    pub fn bill(&mut self, sum: i64) -> i64 {
+        let paid = sum.min(self.credits);
+        self.credits -= paid;
+        self.writs.criminal += sum - paid;
+        sum - paid
+    }
+
     pub fn outlaw(&self) -> bool { self.writs.due() >= OUTLAW }
 
     pub fn settle(&mut self) -> Result<(), Refusal> {
