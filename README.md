@@ -1,6 +1,6 @@
 # Apex
 
-**[Controls and help](pages/help.html)** · **[Changelog](CHANGELOG.md)** · **[Architecture](docs/architecture.md)**
+**[Project page](https://hendrikreh.github.io/Apex/)** · **[Controls and help](https://hendrikreh.github.io/Apex/help.html)** · **[Changelog](CHANGELOG.md)** · **[Architecture](docs/architecture.md)**
 
 An open-ended space trading and combat game for Apple silicon Macs, written in Rust with [Bevy](https://bevy.org) 0.20.
 
@@ -9,7 +9,7 @@ raiders off your back. Or take a job: hunt raiders by name, guard convoys, hire 
 yourself and live with the price on your head. The Sallow Drift has 240 star systems, and every new career draws a new one.
 Your name climbs from Unlisted to Apex, and from the top you may retire.
 
-![A Saltwing chases a raider past the green lamps of an approach lane](pages/assets/fight.webp)
+[![A Saltwing chases a raider past the green lamps of an approach lane](pages/assets/fight.webp)](https://hendrikreh.github.io/Apex/)
 
 | Market | Star chart |
 | --- | --- |
@@ -166,7 +166,7 @@ successful save. If retirement fails, you can retry or keep playing.
 | `tools/make_voice.py` | Everything the ship's computer says, in both of its voices |
 | `tools/pages.sh` | Takes the pictures and the film for the project page, or only the pictures named (needs ffmpeg and ImageMagick) |
 | `AGENTS.md` | Rules and facts for coding agents. `CLAUDE.md` only imports it |
-| `pages/` | Project page and help. Not online, open `pages/index.html` in a browser |
+| `pages/` | Project page and help. GitHub publishes it after a push to `main` that changes it |
 
 `cargo run --release` starts the game from the source. The scripts for models and audio run inside Blender 5.3:
 
