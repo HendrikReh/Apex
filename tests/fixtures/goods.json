@@ -1,0 +1,77 @@
+[
+  {
+    "slot": 0,
+    "id": "ice",
+    "container": "frost"
+  },
+  {
+    "slot": 1,
+    "id": "flour",
+    "container": "larder"
+  },
+  {
+    "slot": 2,
+    "id": "protein",
+    "container": "vat"
+  },
+  {
+    "slot": 3,
+    "id": "cloth",
+    "container": "bales"
+  },
+  {
+    "slot": 4,
+    "id": "ore",
+    "container": "skip"
+  },
+  {
+    "slot": 5,
+    "id": "plate",
+    "container": "plates"
+  },
+  {
+    "slot": 6,
+    "id": "salt",
+    "container": "cask"
+  },
+  {
+    "slot": 7,
+    "id": "servos",
+    "container": "crate"
+  },
+  {
+    "slot": 8,
+    "id": "medicine",
+    "container": "medic"
+  },
+  {
+    "slot": 9,
+    "id": "brandy",
+    "container": "barrels"
+  },
+  {
+    "slot": 10,
+    "id": "glass",
+    "container": "vitrine"
+  },
+  {
+    "slot": 11,
+    "id": "unstamped",
+    "container": "blank"
+  },
+  {
+    "slot": 12,
+    "id": "hushdust",
+    "container": "drums"
+  },
+  {
+    "slot": 13,
+    "id": "lances",
+    "container": "longcase"
+  },
+  {
+    "slot": 14,
+    "id": "captives",
+    "container": "berth"
+  }
+]

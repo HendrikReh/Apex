@@ -12,4 +12,4 @@ Use a 60 Hz fixed step, interpolation and buffered one-shot actions. Start with 
 
 ## Consequences
 
-Compare controls, heat and damage across render rates. Pause and transit require explicit permissions. This migration follows verification.
+Compare controls, heat and damage across render rates. Pause and transit require explicit permissions. The [M4 calibration](../simulation.md) records the changes to sustained fire and heat.

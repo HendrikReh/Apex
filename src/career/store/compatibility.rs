@@ -67,7 +67,7 @@ fn late_career_checkpoint_sample() {
         c.record.visited = (0..SYSTEMS).collect();
         c.record.jumps = 4000;
         c.day = 5000.0;
-        c.shifts = (0..SYSTEMS * GOODS.len()).map(|i| Shift { system: i / GOODS.len(), good: i % GOODS.len(), day: c.day, amount: -3.0 }).collect();
+        c.shifts = (0..SYSTEMS * GOODS.len()).map(|i| Shift { system: crate::galaxy::SystemId(i / GOODS.len()), good: GOODS[i % GOODS.len()].id, day: c.day, amount: -3.0 }).collect();
         let mut writer = Writer::open(d).unwrap();
         writer.save(&c, false).unwrap();
         let mut ms = Vec::new();
@@ -78,6 +78,10 @@ fn late_career_checkpoint_sample() {
             ms.push(start.elapsed().as_secs_f64() * 1000.0);
         }
         ms.sort_by(f64::total_cmp);
+        println!("APEX_SAMPLE {}", serde_json::json!({
+            "seed": c.seed, "bytes": d.join(PRIMARY).metadata().unwrap().len(), "writes": ms.len(),
+            "p50_ms": ms[9], "p95_ms": ms[18], "p99_ms": ms[19], "max_ms": ms[19],
+        }));
         println!("20 writes, {} bytes, median {:.2} ms, p95 {:.2} ms, max {:.2} ms", d.join(PRIMARY).metadata().unwrap().len(), ms[9], ms[18], ms[19]);
         assert_eq!(Career::load(d).unwrap().credits, c.credits);
     });

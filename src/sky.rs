@@ -1,5 +1,9 @@
 //! Everything too big to fly to: the star, the planet with its air and rings, and the nebula behind them.
 
+pub mod prepare;
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
@@ -139,8 +143,9 @@ pub fn black_body(kelvin: f32) -> LinearRgba {
 pub fn spawn(
     commands: &mut Commands,
     system: &System,
+    sunlight: Entity,
     now: f32,
-    images: &mut Assets<Image>,
+    nebula: Handle<Image>,
     meshes: &mut Assets<Mesh>,
     grounds: &mut Assets<Ground>,
     airs: &mut Assets<Air>,
@@ -162,7 +167,7 @@ pub fn spawn(
 
     let tilt = Quat::from_euler(EulerRot::XYZ, rng.range(0.15, 0.5), rng.range(0.0, 6.0), rng.range(-0.4, 0.4));
     let outer = if system.ringed { rng.range(2.0, 2.6) } else { 0.0 };
-    let seed = Vec4::new(rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), system.world as u8 as f32);
+    let seed = Vec4::new(rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), rng.range(-40.0, 40.0), system.world.shader() as f32);
     // The shader picks its colours by the same number.
     let hue = (seed.x * 0.137).rem_euclid(1.0);
     let (tint, thick) = match system.world {
@@ -202,7 +207,7 @@ pub fn spawn(
         let globe = Globe {
             body: moon.at.extend(moon.radius),
             air: Vec4::ZERO,
-            seed: Vec4::new(seed.y + 17.0 * i as f32, seed.z, seed.x - 9.0 * i as f32, moon.world as u8 as f32),
+            seed: Vec4::new(seed.y + 17.0 * i as f32, seed.z, seed.x - 9.0 * i as f32, moon.world.shader() as f32),
             ring: Vec4::Y,
             ..globe
         };
@@ -225,7 +230,6 @@ pub fn spawn(
         Transform::from_scale(Vec3::splat(size * reach)),
     ));
 
-    let nebula = images.add(nebula(system.seed));
     commands.spawn((
         quiet,
         Dome,
@@ -237,11 +241,8 @@ pub fn spawn(
         Transform::from_scale(Vec3::splat(DOME)),
     ));
 
-    commands.spawn((
-        Local,
-        Sunlight,
+    commands.entity(sunlight).insert((
         DirectionalLight { illuminance: SUN_LUX, color: light.into(), shadow_maps_enabled: true, ..default() },
-        bevy::light::CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 45.0, maximum_distance: 1800.0, ..default() }.build(),
         Transform::default().looking_to(-to_sun, Vec3::Y),
     ));
     Place { to_sun, planet, radius, moons: moons.iter().map(|m| (m.at, m.radius)).collect(), nebula, entered: now }
@@ -358,7 +359,7 @@ fn rgb9e5(c: Vec3) -> [u8; 4] {
     (r | g << 9 | b << 18 | (e as u32) << 27).to_le_bytes()
 }
 
-fn nebula(seed: u64) -> Image {
+fn nebula(seed: u64, cancelled: &AtomicBool) -> Image {
     let mut rng = Rng::new(seed ^ 0xD05);
     let offset = Vec3::new(rng.range(-60.0, 60.0), rng.range(-60.0, 60.0), rng.range(-60.0, 60.0));
     let axis = Vec3::new(rng.range(-1.0, 1.0), rng.range(0.4, 1.0), rng.range(-1.0, 1.0)).normalize();
@@ -408,6 +409,7 @@ fn nebula(seed: u64) -> Image {
         for (face, rows) in data.chunks_mut(FACE * FACE * 4).enumerate() {
             s.spawn(move || {
                 for (i, out) in rows.chunks_exact_mut(4).enumerate() {
+                    if i % FACE == 0 && cancelled.load(Relaxed) { return; }
                     let u = ((i % FACE) as f32 + 0.5) / FACE as f32 * 2.0 - 1.0;
                     let v = ((i / FACE) as f32 + 0.5) / FACE as f32 * 2.0 - 1.0;
                     let d = [
@@ -433,6 +435,29 @@ fn nebula(seed: u64) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_to_a_system_reuses_the_shadow_views_and_restores_the_sun() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bevy::prelude::World::new();
+        world.run_system_once(crate::scene::spawn_camera).unwrap();
+        let sun = world.query_filtered::<Entity, With<Sunlight>>().single(&world).unwrap();
+        assert!(world.get::<Local>(sun).is_none());
+        let galaxy = crate::galaxy::Galaxy::new(1984, crate::career::SYSTEMS);
+        let mut angles = Vec::new();
+        for index in [1, 2, 1] {
+            let place = spawn(&mut world.commands(), &galaxy.systems[index], sun, 0.0, default(), &mut default(),
+                &mut default(), &mut default(), &mut default(), &mut default(), &mut default());
+            world.flush();
+            let (id, light, at) = world.query::<(Entity, &DirectionalLight, &Transform)>().single(&world).unwrap();
+            assert_eq!(id, sun);
+            assert!(light.shadow_maps_enabled);
+            assert!(at.forward().dot(-place.to_sun) > 0.9999);
+            angles.push((at.rotation, light.color));
+        }
+        assert_ne!(angles[0], angles[1]);
+        assert_eq!(angles[0], angles[2]);
+    }
 
     fn unpack(b: [u8; 4]) -> Vec3 {
         let v = u32::from_le_bytes(b);

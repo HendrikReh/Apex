@@ -2,10 +2,11 @@
 //!
 //!   APEX_SHOTS=3,10        save pictures to shots/ at these seconds, then quit
 //!   APEX_VIEW=planet       what to look at: planet, moon, dusk, star, station, cradle, saltwing, burr, drayman, lantern, snare, moth, rampart, reeds, coil, shard, rocks, cargo, relay, eye, needle, ward, wreck
-//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-training, ui-practice, ui-duplicate, ui-new-career, ui-careers, ui-archive, ui-rename, ui-recovery, ui-delete, ui-save-failed, ui-retire-failed, ui-pause, ui-market, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
-//!                          ui-lesson, ui-flight, ui-cockpit, ui-fight, ui-tour (buys, launches, jumps, berths and sells),
+//!   APEX_VIEW=ui-title     a screen: ui-title, ui-about, ui-copied, ui-display, ui-sound, ui-controls, ui-difficulty, ui-quit, ui-training, ui-practice, ui-duplicate, ui-new-career, ui-careers, ui-archive, ui-rename, ui-recovery, ui-delete, ui-save-failed, ui-retire-failed, ui-pause, ui-market, ui-debts, ui-yard, ui-jobs, ui-log, ui-board, ui-flee, ui-bribe, ui-dump, ui-escort, ui-bounty, ui-rob, ui-wreck, ui-full (the same with a full hold), ui-come, ui-chart, ui-meet-hunter (or -smuggler, -muster, -reeds, -coil, -shard), ui-lost, ui-retired,
+//!                          ui-lesson, ui-flight, ui-cockpit, ui-fight, ui-heavy (eight raiders), ui-cover (a warden behind the station), ui-tour (buys, launches, jumps, berths and sells),
 //!                          ui-radar (one of everything around the ship, and raiders after ten seconds),
 //!                          ui-warn (one warning after the other, then all at once), ui-course (three jumps to a goal, short of fuel once),
+//!                          ui-nav (mouse and keys through station and chart), ui-shuttle (cancel and retry between two systems),
 //!                          ui-raid (three raiders at once, by the real way in), ui-hired (flies out and calls the berthing pilot),
 //!                          ui-learn (goes through every lesson, pressing the keys a player would),
 //!                          ui-pad (the same with a made-up controller, menus included), ui-keys (the same with the menus on the keyboard)
@@ -20,11 +21,14 @@
 //!   APEX_SETTINGS={..}     settings as in settings.json
 //!   APEX_PAD=1             as if a controller were connected
 //!   APEX_SCALE=0.6         draw the 3D picture at this share of that size, or "auto" as in a real game
+//!   APEX_METER=sample      one JSON timing summary at the last screenshot, skipping the first four seconds
 //!   APEX_METER=1           log every two seconds how long pictures took; "free" does not wait for the display
 //!
 //! Pictures are drawn to an image in memory, so no window appears.
 
 mod run;
+mod sample;
+pub use sample::measure;
 pub use run::Run;
 
 use bevy::{
@@ -39,11 +43,14 @@ use bevy::{
 
 use crate::{
     adrift::{Craft, Grain},
+    career::station::Order,
     flight::{self, Mind, Motion, Stick},
-    play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Ship, Sparks, Target, Traffic, spawn_ship},
-    duty::Check,
+    combat::Ship,
+    play::{Course, Deed, Hands, Leap, Life, Note, Player, Pod, Screen, Sparks, Target, Traffic, Pilot, spawn_ship},
+    law::Check,
     folk::Side,
     galaxy::Harbour,
+    ships::ShipId,
     work::{Job, Task},
     scene::{Arrive, MainCamera, Models, Plated},
     settings::{Set, Speaker},
@@ -69,6 +76,7 @@ pub struct Dev {
     canvas: Option<Handle<Image>>,
     capture_deadline: Option<f32>,
     step: u32,
+    cancelled_at: Option<u32>,
 }
 
 impl Dev {
@@ -232,20 +240,14 @@ pub fn pose(
         }
         ship => {
             let (model, size) = match ship {
-                "burr" => (&models.burr, 9.0),
-                "drayman" => (&models.drayman, 27.0),
-                "lantern" => (&models.lantern, 11.0),
-                "snare" => (&models.snare, 12.0),
-                "moth" => (&models.moth, 12.0),
-                "rampart" => (&models.rampart, 16.0),
-                "reeds" => (&models.reeds, 10.0),
-                "coil" => (&models.coil, 9.0),
-                "shard" => (&models.shard, 9.0),
                 "relay" => (&models.crafts[&Craft::Relay], 13.5),
                 "eye" => (&models.crafts[&Craft::Eye], 12.0),
                 "needle" => (&models.crafts[&Craft::Needle], 19.0),
                 "ward" => (&models.crafts[&Craft::Ward], 17.0),
-                _ => (&models.saltwing, 11.0),
+                _ => {
+                    let id = ShipId::ALL.into_iter().find(|id| id.design().model == ship).unwrap_or_default();
+                    (models.ship(id), id.design().preview)
+                }
             };
             let here = Vec3::new(0.0, 0.0, -3000.0);
             let nose = (place.to_sun * 0.3 + side).normalize();
@@ -260,6 +262,55 @@ pub fn pose(
 
 fn bribe_system(galaxy: &crate::galaxy::Galaxy) -> Option<usize> {
     galaxy.systems.iter().position(|s| s.order > 0.45 && s.order < 0.75)
+}
+
+// A wreck can be empty. Preview the actual arrival without advancing any live stream.
+fn salvage_route(career: &crate::career::Career, drift: &crate::scene::Drift) -> Option<(usize, usize)> {
+    for from in 0..drift.0.systems.len() {
+        for to in drift.0.in_range(from, career.ship.fuel) {
+            let system = &drift.0.systems[to];
+            if system.order > 0.45 || crate::adrift::wreck(system).is_none() { continue; }
+            let mut pilot = career.clone();
+            pilot.system = from;
+            let Ok(jump) = pilot.can_jump(&drift.0, to) else { continue };
+            pilot.jump(jump);
+            let mut arrival = crate::play::fresh_traffic(&pilot, drift, false);
+            if crate::adrift::salvage(system, &mut arrival.loot_rng).is_some() { return Some((from, to)); }
+        }
+    }
+    None
+}
+
+/// Feed the same mouse picking and keyboard paths used by a window. One input per step, even on a slow frame.
+pub fn navigate(dev: Res<Dev>, time: Res<Time<Real>>, front: Res<Front>, mut keys: ResMut<ButtonInput<KeyCode>>,
+    buttons: Query<(&crate::ui::Act, &bevy::ui::UiGlobalTransform)>,
+    mut pointer: MessageWriter<bevy::picking::pointer::PointerInput>, mut step: Local<u32>) {
+    use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
+    use KeyCode::*;
+    if dev.view.as_deref() != Some("ui-nav") { return; }
+    for key in [Tab, KeyM, ArrowRight, ArrowLeft] { keys.release(key); }
+    if time.elapsed_secs() < 2.5 + *step as f32 * 0.25 { return; }
+    let n = *step % 32;
+    *step += 1;
+    eprintln!("APEX_NAV step={n} desk={:?} sheet={:?} picked={:?}", front.desk, front.sheet, front.picked);
+    let click = match n {
+        0..=2 => Do::Desk(Desk::Yard),
+        5 | 10 | 23 => { keys.press(Tab); return; }
+        7 => { keys.press(KeyM); return; }
+        12..=14 => Do::Pick(40),
+        16 | 18 | 20 | 22 => { keys.press(if n < 20 { ArrowRight } else { ArrowLeft }); return; }
+        24..=26 => Do::Close,
+        28..=30 => Do::Desk(Desk::Market),
+        _ => return,
+    };
+    let Some((_, at)) = buttons.iter().find(|(act, _)| act.0 == click) else { return };
+    let location = Location { target: dev.target().normalize(None).unwrap(), position: at.translation / dev.density() };
+    let action = match n {
+        0 | 12 | 24 | 28 => PointerAction::Move { delta: Vec2::ONE },
+        1 | 13 | 25 | 29 => PointerAction::Press(PointerButton::Primary),
+        _ => PointerAction::Release(PointerButton::Primary),
+    };
+    pointer.write(PointerInput::new(PointerId::Mouse, location, action));
 }
 
 /// Walks through the menus to the screen asked for, the way a player would.
@@ -297,7 +348,7 @@ pub fn walk(
         }
         if step == 1 && view != "ui-tour" && let Some(system) = dev.system {
             // For `ui-come` it is the kind of visitor to look for.
-            let place = if view == "ui-come" { (0..drift.0.systems.len()).find(|i| crate::folk::haunt(&drift.0, *i) == Some(system)).unwrap_or(0) } else { system };
+            let place = if view == "ui-come" { (0..drift.0.systems.len()).find(|i| crate::folk::haunt(&drift.0, *i).map(|id| id.slot()) == Some(system)).unwrap_or(0) } else { system };
             life.0.system = place;
             arrive.write(Arrive(place));
         }
@@ -330,12 +381,20 @@ pub fn walk(
             ("ui-title" | "ui-display" | "ui-sound" | "ui-controls" | "ui-difficulty" | "ui-about" | "ui-copied" | "ui-quit" | "ui-lesson" | "ui-learn" | "ui-pad" | "ui-keys", _) => {}
             (_, 0) => { out.write(Do::Begin); }
             ("ui-practice" | "ui-duplicate", 1) => front.preview_station(view == "ui-practice"),
-            ("ui-market", 1) => { out.write(Do::Buy(1, 5)); }
+            ("ui-debts", 1) => {
+                life.0.credits = 5_000;
+                life.0.writs = crate::career::Writs { criminal: 1_600, private: 450, legacy: 500 };
+                life.0.scoop(crate::market::CAPTIVES).unwrap();
+                life.0.scoop(crate::market::HUSHDUST).unwrap();
+                life.0.ship.hold[crate::market::ICE] = life.0.ship.space() - 4;
+                out.write(Do::Order(Order::Buy(crate::market::GoodId::Flour, 5)));
+            }
+            ("ui-market", 1) => { out.write(Do::Order(Order::Buy(crate::market::GoodId::Flour, 5))); }
             ("ui-yard", 1) => {
                 life.0.credits = 24_310;
                 out.write(Do::Desk(Desk::Yard));
             }
-            ("ui-yard", 2) => { out.write(Do::Fit(crate::career::Fitting::Shield)); }
+            ("ui-yard", 2) => { out.write(Do::Order(Order::Fit(crate::career::Fitting::Shield))); }
             ("ui-chart", 1) => { out.write(Do::Open(Sheet::Chart)); }
             ("ui-chart", 2) => { out.write(Do::Pick(40)); }
             ("ui-lost" | "ui-retired", 1) => {
@@ -347,42 +406,43 @@ pub fn walk(
                 front.retired = view == "ui-retired";
                 next.set(Screen::Over);
             }
-            ("ui-flight" | "ui-fight" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn" | "ui-raid", 1) => { out.write(Do::Launch); }
+            ("ui-flight" | "ui-fight" | "ui-heavy" | "ui-cover" | "ui-pause" | "ui-cockpit" | "ui-radar" | "ui-warn" | "ui-raid", 1) => { out.write(Do::Launch); }
             // Everyone at once, by the real way in. APEX_SYSTEM is the kind of visitor: 0, 1 or 2.
             ("ui-come", 1) => {
-                life.0.price = 900;
+                life.0.writs.private = 900;
                 out.write(Do::Launch);
             }
             ("ui-come", 3) => traffic.hurry(),
             ("ui-jobs", 1) => { out.write(Do::Desk(Desk::Jobs)); }
-            ("ui-jobs", 2) => { out.write(Do::Take(life.0.offers(&drift.0)[0].id)); }
+            ("ui-jobs", 2) => { out.write(Do::Order(Order::Take(life.0.offers(&drift.0)[0].id))); }
             // A patrol finds this on board. `ui-flee` runs from it instead.
             ("ui-board" | "ui-flee" | "ui-bribe" | "ui-dump", 1) => {
-                (life.0.hold[crate::market::HUSHDUST], life.0.hold[crate::market::CAPTIVES], life.0.credits) = (3, 1, 5_000);
+                (life.0.ship.hold[crate::market::HUSHDUST], life.0.credits) = (3, 5_000);
+                life.0.scoop(crate::market::CAPTIVES).unwrap();
                 out.write(Do::Launch);
             }
             ("ui-board" | "ui-flee" | "ui-bribe" | "ui-dump", 2) => traffic.nosy = true,
             ("ui-escort" | "ui-bounty" | "ui-rob", 1) => {
-                let near = drift.0.in_range(life.0.system, life.0.fuel)[0];
+                let near = drift.0.in_range(life.0.system, life.0.ship.fuel)[0];
                 let task = match view.as_str() {
-                    "ui-escort" => Task::Escort { to: near, left: 3, of: 3 },
-                    "ui-bounty" => Task::Hunt { name: "Old Finch".into(), system: life.0.system },
-                    _ => Task::Sink { system: life.0.system, left: 1, of: 1 },
+                    "ui-escort" => Task::Escort { to: crate::galaxy::SystemId(near), left: 3, of: 3 },
+                    "ui-bounty" => Task::Hunt { name: "Old Finch".into(), system: crate::galaxy::SystemId(life.0.system) },
+                    _ => Task::Sink { system: crate::galaxy::SystemId(life.0.system), left: 1, of: 1 },
                 };
-                life.0.jobs = vec![Job { id: 7, task, pay: 900, by: 20.0 }];
+                life.0.jobs = vec![Job { id: crate::work::JobId(7), task, pay: 900, by: 20.0 }];
                 course.to = Some(near);
                 out.write(Do::Launch);
             }
             ("ui-log", 1) => {
                 life.0.known = [3, 1, 2];
-                life.0.price = 475;
+                life.0.writs.criminal = 475;
                 out.write(Do::Desk(Desk::Log));
             }
             // Meets one of the others: ui-meet-hunter, -smuggler, -muster, -reeds, -coil, -shard.
             (v, 1) if v.starts_with("ui-meet-") => {
                 life.0.credits = 5_000;
                 if v == "ui-meet-coil" {
-                    out.write(Do::Buy(crate::market::ICE, 2));
+                    out.write(Do::Order(Order::Buy(crate::market::GoodId::Ice, 2)));
                 }
                 out.write(Do::Launch);
             }
@@ -398,28 +458,30 @@ pub fn walk(
                 };
                 for i in 0..n {
                     let at = Transform::from_translation(me.translation + me.forward() * far + me.right() * (16.0 - i as f32 * 30.0) + Vec3::Y * (4.0 + i as f32 * 9.0)).looking_to(*me.right() - *me.forward() * 0.5, Vec3::Y);
-                    let ship = spawn_ship(&mut commands, &models, &fx, side, at, Vec3::ZERO, None, 0.5);
+                    let ship = spawn_ship(&mut commands, &models, &fx, Pilot::stock(side, 0.5), at, Vec3::ZERO);
                     commands.entity(ship).insert(Mind::Cruise(at.translation + at.forward() * 5000.0));
                     target.0 = Some(ship);
                 }
             }
             ("ui-tour", 1) => {
                 life.0.credits = 5_000;
-                out.write(Do::Fit(crate::career::Fitting::Pilot));
-                out.write(Do::Buy(1, 10));
+                out.write(Do::Order(Order::Fit(crate::career::Fitting::Pilot)));
+                out.write(Do::Order(Order::Buy(crate::market::GoodId::Flour, 10)));
             }
             ("ui-tour", 2) => {
-                let near = drift.0.in_range(life.0.system, life.0.fuel);
+                let near = drift.0.in_range(life.0.system, life.0.ship.fuel);
                 // APEX_SYSTEM is the kind of station to visit, counted as in `Harbour::ALL`.
                 let kind = dev.system.and_then(|k| Harbour::ALL.get(k).copied());
                 course.to = near.iter().find(|i| kind.is_none_or(|k| drift.0.systems[**i].harbour() == k)).or(near.first()).copied();
-                info!("tour: {} crates, {} credits, bound for {:?}", life.0.loaded(), life.0.credits, course.to);
+                info!("tour: {} crates, {} credits, bound for {:?}", life.0.ship.loaded(), life.0.credits, course.to);
                 out.write(Do::Launch);
             }
             // Jumps to the nearest wreck and helps itself to what is left.
             ("ui-wreck" | "ui-full", 1) => {
-                let wreck = |i: &usize| crate::adrift::wreck(&drift.0.systems[*i]).is_some();
-                let (from, to) = (0..drift.0.systems.len()).find_map(|i| Some((i, drift.0.in_range(i, life.0.fuel).into_iter().find(wreck)?))).expect("there are wrecks");
+                let Some((from, to)) = salvage_route(&life.0, &drift) else {
+                    error!("No reachable wreck with cargo for seed {}", life.0.seed);
+                    return;
+                };
                 life.0.system = from;
                 arrive.write(Arrive(from));
                 course.to = Some(to);
@@ -434,7 +496,7 @@ pub fn walk(
                 let raid = [(Side::Raider, [-500.0, 420.0, 900.0]), (Side::Raider, [800.0, -380.0, -500.0]), (Side::Raider, [-300.0, 60.0, -1000.0]), (Side::Raider, [2600.0, 300.0, 700.0])];
                 for (side, [right, up, ahead]) in if step == 3 { quiet.to_vec() } else { raid.to_vec() } {
                     let at = me.translation + me.right() * right + me.up() * up + me.forward() * ahead;
-                    spawn_ship(&mut commands, &models, &fx, side, Transform::from_translation(at), Vec3::ZERO, None, 0.0);
+                    spawn_ship(&mut commands, &models, &fx, Pilot::stock(side, 0.0), Transform::from_translation(at), Vec3::ZERO);
                 }
                 for (i, x) in [-420.0, 380.0].into_iter().enumerate().filter(|_| step == 3) {
                     commands.spawn((Pod(i), Motion::default(), Transform::from_translation(me.translation + me.right() * x + me.forward() * 700.0)));
@@ -443,7 +505,7 @@ pub fn walk(
             ("ui-raid", 3) => (traffic.least, traffic.raid_in) = (3, 0.0),
             ("ui-hired", 1) => {
                 life.0.credits = 5_000;
-                out.write(Do::Fit(crate::career::Fitting::Pilot));
+                out.write(Do::Order(Order::Fit(crate::career::Fitting::Pilot)));
             }
             ("ui-hired", 2) => { out.write(Do::Launch); }
             ("ui-warn", 2) => traffic.calm = true,
@@ -451,33 +513,54 @@ pub fn walk(
             ("ui-warn", 7 | 17 | 32 | 37 | 42) => {
                 let Ok(mut ship) = hulls.single_mut() else { return };
                 if matches!(step, 7 | 42) {
-                    (ship.heat, ship.jammed) = (1.0, true);
+                    ship.overheat();
                 }
                 if matches!(step, 17 | 42) {
-                    (ship.shield, ship.rest) = (0.0, 4.0);
+                    ship.drain_shield();
                 }
                 if step == 32 {
-                    ship.hull = 22.0;
+                    ship.damage_hull(78.0);
                 }
                 if step == 37 {
-                    life.0.fuel = 0.9;
+                    life.0.ship.fuel = 0.9;
                 }
             }
             // The nearest system that takes three jumps, by way of the chart.
             ("ui-course", 1) => {
-                let to = (0..drift.0.systems.len()).find(|to| drift.0.route(life.0.system, *to, life.0.range()).is_some_and(|r| r.len() == 4));
+                let to = (0..drift.0.systems.len()).find(|to| drift.0.route(life.0.system, *to, life.0.ship.range()).is_some_and(|r| r.len() == 4));
                 out.write(Do::Open(Sheet::Chart));
                 out.write(Do::Pick(to.expect("there is one")));
             }
             ("ui-course", 3) => { out.write(Do::Plot); }
+            ("ui-shuttle", 1) => {
+                traffic.calm = true;
+                out.write(Do::Launch);
+            }
             ("ui-course", 4) => { out.write(Do::Launch); }
-            ("ui-full", 2) => { life.0.hold[0] += life.0.space().saturating_sub(life.0.loaded()); }
+            ("ui-full", 2) => { life.0.ship.hold[0] += life.0.ship.space().saturating_sub(life.0.ship.loaded()); }
             ("ui-pause", 4) => { out.write(Do::Open(Sheet::Pause)); }
-            ("ui-fight", 3) => {
+            ("ui-cover", 3) => {
+                let Some((me, ..)) = ships.iter().find(|s| *s.3 == Side::Player) else { return };
+                let centre = crate::scene::STATION;
+                let offset = Vec3::new(200.0, 26.0, 36.0);
+                let at = Transform::from_translation(centre + offset).looking_at(centre, Vec3::Y);
+                commands.entity(me).insert((at, Motion::default()));
+                let behind = Transform::from_translation(centre - offset).looking_at(centre, Vec3::Y);
+                target.0 = Some(spawn_ship(&mut commands, &models, &fx, Pilot::stock(Side::Warden, 1.0), behind, Vec3::ZERO));
+                hands.throttle = 0.0;
+                hands.auto = Some(Stick { fire: true, ..default() });
+            }
+            ("ui-fight" | "ui-heavy", 3) => {
                 let Ok((me, _)) = player.single() else { return };
-                for (i, skill) in [0.35, 0.6].into_iter().enumerate() {
-                    let at = Transform::from_translation(me.translation + me.forward() * 700.0 + me.right() * (i as f32 * 160.0 - 60.0)).looking_at(me.translation, Vec3::Y);
-                    let ship = spawn_ship(&mut commands, &models, &fx, Side::Raider, at, at.forward() * 100.0, None, skill);
+                let heavy = view == "ui-heavy";
+                if heavy && let Ok(mut ship) = hulls.single_mut() {
+                    ship.reinforce_shield(2000.0);
+                }
+                let offset = if heavy { 560.0 } else { 60.0 };
+                for i in 0..if heavy { 8 } else { 2 } {
+                    let skill = [0.35, 0.6][i % 2];
+                    let at = Transform::from_translation(me.translation + me.forward() * 700.0 + me.right() * (i as f32 * 160.0 - offset)).looking_at(me.translation, Vec3::Y);
+                    let ship = spawn_ship(&mut commands, &models, &fx, Pilot::stock(Side::Raider, skill), at, at.forward() * 100.0);
                     commands.entity(ship).insert(Mind::Hunt);
                 }
             }
@@ -488,6 +571,27 @@ pub fn walk(
         hands.auto = Some(Stick::default());
         hands.throttle = 0.0;
     }
+    // Alternate stopping a job while it runs and releasing an already prepared sky.
+    if view == "ui-shuttle" && let Ok((me, _)) = player.single() {
+        let jumps = life.0.record.jumps;
+        hands.auto = Some(Stick { throttle: 1.0, boost: jumps == 0, ..default() });
+        match course.leap {
+            Leap::Idle if me.translation.length() > 750.0 && traffic.clock > 2.0 => {
+                life.0.ship.fuel = life.0.ship.range();
+                let home = dev.system.unwrap_or(crate::galaxy::HOME);
+                let Some(&away) = drift.0.in_range(home, life.0.ship.fuel).first() else { return };
+                let to = if life.0.system == home { away } else { home };
+                course.to = Some(to);
+                course.leap = Leap::Charging(0.0);
+            }
+            Leap::Charging(t) if dev.cancelled_at != Some(jumps) && t >= if jumps.is_multiple_of(2) { 0.02 } else { 1.5 } => {
+                dev.cancelled_at = Some(jumps);
+                course.leap = Leap::Idle;
+                eprintln!("APEX_SHUTTLE cancelled after {t:.3}s at jump {jumps}");
+            }
+            _ => {}
+        }
+    }
     // Jumps on as soon as the way is clear. Where the fuel does not reach, it waits a while and then gets some for nothing.
     if view == "ui-course" && let Ok((me, _)) = player.single() {
         hands.auto = Some(if traffic.stopped() { Stick::default() } else { Stick { throttle: 1.0, boost: life.0.record.jumps == 0, ..default() } });
@@ -495,7 +599,7 @@ pub fn walk(
             if life.0.can_jump(&drift.0, to).is_ok() {
                 course.leap = Leap::Charging(0.0);
             } else if traffic.clock > 9.0 {
-                life.0.fuel = life.0.range();
+                life.0.ship.fuel = life.0.ship.range();
             }
         }
     }
@@ -504,14 +608,14 @@ pub fn walk(
     }
     if view == "ui-tour" {
         for deed in deeds.read() {
-            info!("tour: {deed:?} at {now:.1} s, system {}, {} crates, {} credits", life.0.system, life.0.loaded(), life.0.credits);
+            info!("tour: {deed:?} at {now:.1} s, system {}, {} crates, {} credits", life.0.system, life.0.ship.loaded(), life.0.credits);
             if *deed == Deed::Berthed {
-                out.write(Do::Sell(1, 999));
+                out.write(Do::Order(Order::SellAll(crate::market::GoodId::Flour)));
             }
         }
         if let Ok((me, motion)) = player.single() {
             let jumped = life.0.record.jumps > 0;
-            hands.auto = Some(if traffic.stopped() { Stick::default() } else if jumped { crate::play::berth_pilot(me, motion) } else { Stick { throttle: 1.0, boost: true, ..default() } });
+            hands.auto = Some(if traffic.stopped() { Stick::default() } else if jumped { crate::play::docking::berth_pilot(me, motion) } else { Stick { throttle: 1.0, boost: true, ..default() } });
             if !jumped && course.leap == Leap::Idle && me.translation.length() > 750.0 {
                 course.leap = Leap::Charging(0.0);
             }
@@ -557,7 +661,7 @@ pub fn walk(
         hands.throttle = throttle;
     }
     // A stand-in pilot who fights with the same brain the raiders use.
-    if matches!(view.as_str(), "ui-fight" | "ui-bounty" | "ui-rob") && let Ok((me, motion)) = player.single() {
+    if matches!(view.as_str(), "ui-fight" | "ui-heavy" | "ui-bounty" | "ui-rob") && let Ok((me, motion)) = player.single() {
         let prey = if view == "ui-rob" { Side::Hauler } else { Side::Raider };
         let foe = ships.iter().filter(|s| *s.3 == prey).min_by(|a, b| a.1.translation.distance(me.translation).total_cmp(&b.1.translation.distance(me.translation)));
         target.0 = foe.map(|f| f.0);
@@ -684,7 +788,7 @@ pub fn learn(
         }
         (Some(6), _) => match front.sheet {
             Sheet::Chart if front.picked.is_none() => {
-                out.write(Do::Pick(drift.0.in_range(life.0.system, life.0.fuel)[0]));
+                out.write(Do::Pick(drift.0.in_range(life.0.system, life.0.ship.fuel)[0]));
             }
             Sheet::Chart => {
                 out.write(Do::Plot);
@@ -706,9 +810,9 @@ pub fn learn(
                 hands.auto = None;
             }
         }
-        (Some(8), Some((me, motion))) => hands.auto = Some(crate::play::berth_pilot(me, motion)),
+        (Some(8), Some((me, motion))) => hands.auto = Some(crate::play::docking::berth_pilot(me, motion)),
         (Some(9), _) => {
-            out.write(Do::Buy(1, 1));
+            out.write(Do::Order(Order::Buy(crate::market::GoodId::Flour, 1)));
             *wait = now + 1.0;
         }
         _ => {}

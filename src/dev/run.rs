@@ -176,6 +176,20 @@ mod tests {
     }
 
     #[test]
+    fn staged_salvage_requires_real_cargo_after_the_jump() {
+        for seed in [1984, 37, 0, u64::MAX] {
+            let drift = crate::scene::Drift(Galaxy::new(seed, SYSTEMS));
+            let mut pilot = Career::new(seed);
+            let (from, to) = super::super::salvage_route(&pilot, &drift).unwrap();
+            pilot.system = from;
+            pilot.jump(pilot.can_jump(&drift.0, to).unwrap());
+            let mut arrival = crate::play::fresh_traffic(&pilot, &drift, false);
+            let (_, count) = crate::adrift::salvage(&drift.0.systems[to], &mut arrival.loot_rng).unwrap();
+            assert!(count > 0);
+        }
+    }
+
+    #[test]
     fn invalid_options_never_fall_back_to_play() {
         for pair in [
             ("APEX_SHOTS", "oops"), ("APEX_SHOTS", "1,NaN"), ("APEX_SHOTS", "4,3"), ("APEX_SHOTS", "-2"),

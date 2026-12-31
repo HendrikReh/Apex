@@ -10,7 +10,8 @@ use bevy::{
 use crate::{
     flight::{Berth, Mind, Motion, Stick},
     folk::{Side, enemies},
-    play::{Course, Cue, Hands, Leap, Life, Player, Screen, Ship, Traffic, gauges},
+    combat::Ship,
+    play::{Course, Cue, Hands, Leap, Life, Player, Screen, Traffic, gauges},
     scene::{Drift, MainCamera},
     settings::{Settings, Speaker},
     voice::{Computer, LINES, Line, Watch},
@@ -75,7 +76,7 @@ enum Bed {
 pub struct SoundPlugin;
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Computer>().add_systems(Startup, load).add_systems(PostStartup, listen).add_systems(Update, (cues, beds, (notice, speak, music).chain()));
+        app.init_resource::<Computer>().add_systems(Startup, load).add_systems(PostStartup, listen).add_systems(Update, (cues, beds, (notice, speak, music).chain()).in_set(crate::play::clock::Present));
     }
 }
 
@@ -209,7 +210,7 @@ fn notice(
     if matches!(course.leap, Leap::Tunnel(..)) {
         watch.flee();
     }
-    if time.is_paused() || ship.hull <= 0.0 {
+    if time.is_paused() || ship.destroyed() {
         return;
     }
     let quarrel = traffic.quarrel();
@@ -341,7 +342,9 @@ mod tests {
 
     #[test]
     fn every_sound_is_there() {
+        let mut names = std::collections::HashSet::new();
         for name in EFFECTS.into_iter().chain(["music_title", "music_drift", "music_berth", "music_fight"]) {
+            assert!(names.insert(name), "duplicate sound {name}");
             assert!(audio(name).is_file(), "{name}.ogg is missing, run tools/build_audio.py");
         }
         for cue in [Cue::Fire(Vec3::ZERO), Cue::Hit(Vec3::ZERO), Cue::ShieldHit(Vec3::ZERO), Cue::Boom(Vec3::ZERO), Cue::Hurt, Cue::Scoop, Cue::Charge, Cue::Leap, Cue::Arrive, Cue::Clamp, Cue::Launch, Cue::Deny, Cue::Coin, Cue::Click, Cue::Alarm] {
@@ -394,6 +397,9 @@ mod tests {
         lines.sort();
         let mut asked: Vec<_> = LINES.iter().map(|(line, ..)| line.file()).collect();
         asked.sort();
+        for pair in asked.windows(2) {
+            assert_ne!(pair[0], pair[1], "duplicate voice line {}", pair[0]);
+        }
         assert_eq!(asked, lines, "the game and the script do not have the same lines");
         for (_, voice) in VOICES_OF_THE_SHIP {
             let folder = audio(voice).with_file_name("voice").join(voice);

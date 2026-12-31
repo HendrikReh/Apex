@@ -3,12 +3,14 @@
 mod about;
 mod adrift;
 mod career;
+mod combat;
 mod dev;
 mod duty;
 mod effects;
 mod flight;
 mod folk;
 mod galaxy;
+mod law;
 mod mac;
 mod market;
 mod menu;
@@ -19,6 +21,7 @@ mod play;
 mod radar;
 mod scene;
 mod settings;
+mod ships;
 mod sky;
 mod solid;
 mod sound;
@@ -62,7 +65,7 @@ fn main() {
         // See `pad`.
         .disable::<bevy::gilrs::GilrsPlugin>(),
     )
-    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::PlayPlugin, duty::DutyPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, scene::NebulaLight, pad::PadPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
+    .add_plugins((FrameTimeDiagnosticsPlugin::default(), sky::SkyPlugin, play::GameplayPlugin, tutor::TutorPlugin, ui::UiPlugin, sound::SoundPlugin, effects::EffectsPlugin, picture::PicturePlugin, mac::MacPlugin, scene::NebulaLight, pad::PadPlugin, MaterialPlugin::<scene::Hull>::default(), MaterialPlugin::<scene::Stone>::default()))
     .add_observer(scene::plate_hulls)
     .insert_resource(settings)
     .insert_resource(ClearColor(Color::BLACK))
@@ -72,9 +75,10 @@ fn main() {
     .insert_resource(play::Life(career::Career::new(seed)))
     .insert_resource(run)
     .insert_resource(dev)
+    .init_resource::<sky::prepare::Destination>()
     .add_message::<scene::Arrive>()
     .add_systems(Startup, (scene::load_models, scene::spawn_camera, move |mut a: MessageWriter<scene::Arrive>| { a.write(scene::Arrive(first)); }))
-    .add_systems(Update, (scene::clear_system, scene::arrive, scene::turn_rocks, dev::pose, dev::shots).chain().after(play::FlightStep))
+    .add_systems(Update, (scene::clear_system, scene::arrive, sky::prepare::prepare, scene::turn_rocks, dev::pose, dev::shots).chain().after(play::FlightStep).before(play::clock::Present))
     .add_systems(PreUpdate, dev::learn.after(bevy::input::InputSystems).before(pad::Handled))
     .add_systems(Update, dev::walk.before(ui::Controls).run_if(|dev: Res<dev::Dev>| dev.view.is_some()));
     if app.world().resource::<dev::Dev>().film.is_some() {
@@ -82,9 +86,21 @@ fn main() {
     }
     if testing {
         app.add_systems(PreStartup, dev::off_screen);
+        if app.world().resource::<dev::Dev>().view.as_deref() == Some("ui-nav") {
+            app.add_systems(PreUpdate, dev::navigate.after(bevy::input::InputSystems).before(bevy::picking::PickingSystems::ProcessInput));
+        }
     }
     if let Some(how) = meter {
-        app.add_systems(Update, dev::meter);
+        if how == "sample" {
+            use bevy::render::{Render, RenderApp, RenderSystems};
+            let probe = sky::prepare::Upload::default();
+            app.insert_resource(probe.clone());
+            app.sub_app_mut(RenderApp).insert_resource(probe)
+                .add_systems(Render, sky::prepare::uploaded.in_set(RenderSystems::Cleanup));
+            app.add_systems(Update, dev::measure.after(sky::prepare::prepare).before(dev::shots));
+        } else {
+            app.add_systems(Update, dev::meter);
+        }
         if how == "free" {
             app.add_systems(PreStartup, |mut w: Query<&mut Window>| w.iter_mut().for_each(|mut w| w.present_mode = bevy::window::PresentMode::AutoNoVsync));
         }

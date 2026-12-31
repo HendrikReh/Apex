@@ -15,7 +15,8 @@ use objc2_game_controller::{GCColor, GCController, GCControllerDirectionPad, GCD
 
 use crate::{
     dev::Dev,
-    play::{Cue, Note, Player, Screen, Ship},
+    combat::Ship,
+    play::{Cue, Note, Player, Screen},
     settings::Settings,
     ui::{Front, Sheet},
 };
@@ -247,7 +248,7 @@ pub struct Handled;
 pub struct PadPlugin;
 impl Plugin for PadPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().in_set(Handled).after(InputSystems)).add_systems(Update, (feel, stay_awake));
+        app.init_resource::<Pad>().init_non_send::<Kit>().add_systems(PreUpdate, (read, press).chain().in_set(Handled).after(InputSystems)).add_systems(Update, (feel, stay_awake).in_set(crate::play::clock::Present));
     }
 }
 
@@ -353,7 +354,7 @@ fn feel(
     let Some(controller) = &kit.controller else { return cues.clear() };
     let me = player.single().ok().filter(|_| *screen.get() == Screen::Flight);
 
-    let light = me.map_or(Vec3::new(1.0, 0.42, 0.03), |(_, s)| glow(s.shield / s.shield_max, s.hull / s.hull_max));
+    let light = me.map_or(Vec3::new(1.0, 0.42, 0.03), |(_, s)| glow(s.shield_share(), s.hull_share()));
     if light.distance(kit.light) > 0.03 {
         kit.light = light;
         // SAFETY: on the main thread. The framework copies the colour.
@@ -366,7 +367,7 @@ fn feel(
 
     let on = settings.rumble && pad.flying;
     let grips = match me {
-        Some((_, ship)) if on && front.sheet == Sheet::None => (Grip::Firm, if ship.jammed { Grip::Stuck } else { Grip::Click }),
+        Some((_, ship)) if on && front.sheet == Sheet::None => (Grip::Firm, if ship.jammed() { Grip::Stuck } else { Grip::Click }),
         _ => default(),
     };
     if grips != kit.grips {

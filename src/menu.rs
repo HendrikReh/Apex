@@ -134,6 +134,9 @@ pub fn steer(
             return;
         }
     }
+    if !ring.on && !keys.any_pressed([ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Tab, Enter, NumpadEnter]) {
+        return;
+    }
     let all = spots(&buttons, &modal, &parents);
     // A button that is gone hands over to its neighbour.
     let near = |to: Vec2, only: Option<Do>| {

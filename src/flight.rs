@@ -15,17 +15,6 @@ pub struct Handling {
     pub snap: f32,
 }
 
-pub const SALTWING: Handling = Handling { speed: 160.0, boost: 340.0, accel: 95.0, turn: Vec3::new(1.15, 0.75, 2.3), snap: 5.0 };
-pub const BURR: Handling = Handling { speed: 150.0, boost: 260.0, accel: 85.0, turn: Vec3::new(1.05, 0.9, 2.6), snap: 4.0 };
-pub const LANTERN: Handling = Handling { speed: 175.0, boost: 320.0, accel: 100.0, turn: Vec3::new(1.1, 0.9, 2.0), snap: 4.5 };
-pub const SNARE: Handling = Handling { speed: 165.0, boost: 300.0, accel: 92.0, turn: Vec3::new(1.05, 0.85, 2.2), snap: 4.5 };
-pub const MOTH: Handling = Handling { speed: 120.0, boost: 330.0, accel: 85.0, turn: Vec3::new(0.9, 0.8, 1.8), snap: 4.0 };
-pub const RAMPART: Handling = Handling { speed: 85.0, boost: 140.0, accel: 30.0, turn: Vec3::new(0.42, 0.36, 0.6), snap: 2.0 };
-pub const REEDS: Handling = Handling { speed: 26.0, boost: 26.0, accel: 10.0, turn: Vec3::new(0.2, 0.2, 0.5), snap: 1.0 };
-pub const COIL: Handling = Handling { speed: 70.0, boost: 70.0, accel: 18.0, turn: Vec3::new(0.5, 0.5, 0.4), snap: 1.4 };
-pub const SHARD: Handling = Handling { speed: 185.0, boost: 300.0, accel: 115.0, turn: Vec3::new(1.35, 1.2, 3.0), snap: 6.0 };
-pub const DRAYMAN: Handling = Handling { speed: 55.0, boost: 70.0, accel: 12.0, turn: Vec3::new(0.16, 0.16, 0.2), snap: 1.2 };
-
 /// What the pilot asks for, human or not.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Stick {
@@ -70,7 +59,8 @@ pub fn step(at: &mut Transform, motion: &mut Motion, stick: &Stick, hull: &Handl
     at.translation += motion.velocity * dt;
 }
 
-/// Moves a ship by the time since the last picture. After a long wait it takes several steps, or the turns would get corners.
+/// Historical variable-step integrator for comparison with the fixed flight step.
+#[cfg(test)]
 pub fn advance(at: &mut Transform, motion: &mut Motion, stick: &Stick, hull: &Handling, dt: f32) {
     let steps = (dt / 0.05).ceil().max(1.0);
     for _ in 0..steps as u32 {
@@ -220,6 +210,7 @@ pub fn think(mind: Mind, at: &Transform, motion: &Motion, foe: Option<Foe>, nerv
 
 #[cfg(test)]
 mod tests {
+    use crate::ships::SALTWING;
     use super::*;
 
     fn fly(stick: Stick, seconds: f32, dt: f32) -> (Transform, Motion) {
@@ -313,7 +304,7 @@ mod tests {
         let goal = Vec3::new(50.0, 30.0, 4000.0);
         for _ in 0..600 {
             let (turn, _) = steer(&at, m.spin, goal);
-            step(&mut at, &mut m, &Stick { turn, ..default() }, &BURR, 1.0 / 60.0);
+            step(&mut at, &mut m, &Stick { turn, ..default() }, &crate::ships::ShipId::Burr.design().handling, 1.0 / 60.0);
         }
         assert!(steer(&at, m.spin, goal).1 < 0.03, "still {} off", steer(&at, m.spin, goal).1);
     }
@@ -329,7 +320,7 @@ mod tests {
             foe += velocity * dt;
             let (next, stick) = think(mind, &at, &m, Some(Foe { at: foe, velocity }), 1.0, 0.6, 900.0, dt);
             mind = next;
-            step(&mut at, &mut m, &stick, &BURR, dt);
+            step(&mut at, &mut m, &stick, &crate::ships::ShipId::Burr.design().handling, dt);
             firing += stick.fire as u32;
             closest = closest.min(at.translation.distance(foe));
         }

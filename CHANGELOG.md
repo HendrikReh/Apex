@@ -23,8 +23,8 @@ Saved careers from 0.1.0 still load.
   and well guarded ones pay the most for them. Captives are only traded where there is no law, and can be set free at any
   station with wardens.
 - **Boardings.** A patrol may tell you to stop and come aboard. Hold still, offer money (G), dump the crates (C) or run.
-- **Piracy.** Shoot down a hauler's shield and demand its cargo (G). Crimes put a price on you that grows until you buy the
-  writ back or give yourself up. With a high enough price you are an outlaw, and raiders leave you alone.
+- **Piracy.** Shoot down a hauler's shield and demand its cargo (G). Crimes and unpaid fines add to your debt. At 2,000 credits
+  you are an outlaw, and raiders leave you alone.
 - **More people in the Drift.** Headhunters, smugglers and the military, each with a ship of their own.
 - **Unknown contacts.** They answer no hail. What you find out by watching them goes into a new log.
 - **Six new stations.** Quarries, orchards, foundries, cisterns, archives and outposts each have their own. The Spindle
@@ -61,6 +61,26 @@ Saved careers from 0.1.0 still load.
 
 ### Changed
 
+- Apex prepares the next sky while the drive charges. Cancelling a jump discards the spare sky.
+- Long flights release unused font textures as the instrument readings change.
+- Picking a star keeps the chart buttons in place. Changing desks keeps the station controls in place.
+- Local benchmark reports keep short samples and continue after a failed case. An incomplete run still fails.
+- The station lists criminal debt, private bounties and old writs separately. Bringing down raiders can attract
+  a headhunter without making you an outlaw. Defeating the hunter clears the amount on that writ.
+- The hold counts rescued people separately. Wardens fine you only for those you bought.
+  Checkpoint version 3 keeps older prices as old writs and preserves earlier cargo totals and costs.
+- A partial purchase tells you how many crates you got and why the order stopped.
+- Ship designs now share one catalogue. Earlier pilots keep their Saltwing, fittings, cargo and condition.
+- Stable content identifiers protect cargo slots and planet types when labels change. Local checks compare
+  the catalogues with the models, station collision data, voice recordings and shaders.
+- Trellis now grows the same foliage on every model build.
+- Flight, docking, encounters and trading now share one ordered schedule. Contributors can test ship damage,
+  patrol decisions, job claims and station orders without opening a window.
+- Other ships use the same rules for hot lances, cooling and reloading as yours.
+- Flight now advances 60 times a second. Sustained fire keeps its cadence and heat at different frame rates.
+- A pilot can no longer bribe a patrol and buy a crate with one press of G. The boarding party comes first.
+- Local checks replay a fight, docking and trade at three frame rates. `just benchmark-local` measures nine workloads.
+
 - The Saltwing is now a blunt delta with four engines, and Burr, Drayman and Lantern have new models.
 - Your engines go dark when you close the throttle.
 - Wardens no longer find contraband just by flying past. They have to come aboard.
@@ -74,6 +94,11 @@ Saved careers from 0.1.0 still load.
 
 ### Fixed
 
+- Selling contraband to a guarded buyer no longer puts it on sale. The next bid still reflects the delivery.
+- Fully repairing the hull can no longer prevent a save. Earlier repairs that rounded just above 100% still load.
+- A click from the previous screen can no longer buy cargo after launch or as a career opens.
+- A bolt hits the first ship or solid object in its path. Rocks and stations give cover. The approach lane stays clear.
+- A bolt that runs out of time falls short even if it would have reached the target by the end of the frame.
 - Offscreen runs wait for the last picture to finish before quitting.
 - Starting again keeps earlier pilots. Return cancels deletion and recovery by default.
 - A failed save stops launch or quit and offers a retry. A failed retirement leaves the career open.

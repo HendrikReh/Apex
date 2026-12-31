@@ -33,7 +33,7 @@ fn ask_before_quitting(_main_thread: NonSendMarker) {
 }
 
 /// VoiceOver reads out what is written on a button.
-fn name_buttons(mut buttons: Query<(Entity, &mut AccessibilityNode, Option<&Name>), Added<Button>>, children: Query<&Children>, texts: Query<&Text>) {
+pub(crate) fn name_buttons(mut buttons: Query<(Entity, &mut AccessibilityNode, Option<&Name>), Added<Button>>, children: Query<&Children>, texts: Query<&Text>) {
     for (entity, mut node, name) in &mut buttons {
         let written = children.iter_descendants(entity).filter_map(|c| texts.get(c).ok()).map(|t| t.0.as_str()).collect::<Vec<_>>().join(" ");
         let label = name.map_or(written, |n| n.to_string());

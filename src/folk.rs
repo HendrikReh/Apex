@@ -39,16 +39,40 @@ pub struct Quarrel {
 /// From this price on, a headhunter thinks the trip is worth it.
 pub const WORTH_IT: i64 = 400;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DiscoveryId { Reeds = 0, Coil = 1, Shard = 2 }
+
+impl DiscoveryId {
+    pub const ALL: [Self; 3] = [Self::Reeds, Self::Coil, Self::Shard];
+    pub fn slot(self) -> usize { self as usize }
+}
+
 impl Side {
+    pub fn design(self) -> crate::ships::ShipId {
+        use crate::ships::ShipId;
+        match self {
+            Self::Player => ShipId::Saltwing,
+            Self::Raider => ShipId::Burr,
+            Self::Warden => ShipId::Lantern,
+            Self::Hauler => ShipId::Drayman,
+            Self::Hunter => ShipId::Snare,
+            Self::Smuggler => ShipId::Moth,
+            Self::Muster => ShipId::Rampart,
+            Self::Reeds => ShipId::Reeds,
+            Self::Coil => ShipId::Coil,
+            Self::Shard => ShipId::Shard,
+        }
+    }
+
     #[cfg(test)]
     pub const ALL: [Self; 10] = [Self::Player, Self::Raider, Self::Warden, Self::Hauler, Self::Hunter, Self::Smuggler, Self::Muster, Self::Reeds, Self::Coil, Self::Shard];
 
     /// Which of the three kinds of visitor this is, if it is one.
-    pub fn visitor(self) -> Option<usize> {
+    pub fn visitor(self) -> Option<DiscoveryId> {
         match self {
-            Self::Reeds => Some(0),
-            Self::Coil => Some(1),
-            Self::Shard => Some(2),
+            Self::Reeds => Some(DiscoveryId::Reeds),
+            Self::Coil => Some(DiscoveryId::Coil),
+            Self::Shard => Some(DiscoveryId::Shard),
             _ => None,
         }
     }
@@ -69,7 +93,7 @@ impl Side {
             Self::Hunter => "Snare, headhunter",
             Self::Smuggler => "Moth, unregistered",
             Self::Muster => "Rampart, Muster",
-            _ => self.visitor().filter(|k| known[*k] > 0).map_or("Unknown contact", |k| VISITORS[k].name),
+            _ => self.visitor().filter(|k| known[k.slot()] > 0).map_or("Unknown contact", |k| VISITORS[k.slot()].name),
         }
     }
 }
@@ -124,12 +148,12 @@ pub const VISITORS: [Visitor; 3] = [
 ];
 
 /// Which visitors, if any, frequent a system. Never close to home, and always the same ones.
-pub fn haunt(galaxy: &Galaxy, system: usize) -> Option<usize> {
+pub fn haunt(galaxy: &Galaxy, system: usize) -> Option<DiscoveryId> {
     if galaxy.distance(HOME, system) < 9.0 {
         return None;
     }
     let mut rng = Rng::new(galaxy.systems[system].seed ^ 0x5eed_0f_a_517a);
-    (rng.unit() < 0.24).then(|| rng.below(VISITORS.len()))
+    (rng.unit() < 0.24).then(|| rng.pick(&DiscoveryId::ALL))
 }
 
 #[cfg(test)]
@@ -174,7 +198,7 @@ mod tests {
     fn visitors_are_strangers_until_met() {
         for s in [Side::Reeds, Side::Coil, Side::Shard] {
             assert_eq!(s.name(&[0; 3]), "Unknown contact");
-            assert_eq!(s.name(&[1; 3]), VISITORS[s.visitor().unwrap()].name);
+            assert_eq!(s.name(&[1; 3]), VISITORS[s.visitor().unwrap().slot()].name);
         }
     }
 
@@ -186,10 +210,10 @@ mod tests {
             for i in 0..g.systems.len() {
                 if let Some(k) = haunt(&g, i) {
                     if seed == 1984 {
-                        println!("{i}: {k}, order {:.2}", g.systems[i].order);
+                        println!("{i}: {k:?}, order {:.2}", g.systems[i].order);
                     }
                     assert!(g.distance(HOME, i) >= 9.0);
-                    seen[k] += 1;
+                    seen[k.slot()] += 1;
                 }
             }
             assert!(seen.iter().all(|n| *n >= 3), "seed {seed}: {seen:?}");

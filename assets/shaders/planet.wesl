@@ -2,6 +2,17 @@ import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import super::common::{Globe, fbm, hash3, noise, ridged, ring_density};
 
+// Stable World codes shared with the Rust catalogue.
+const WORLD_TEMPERATE: i32 = 0;
+const WORLD_DESERT: i32 = 1;
+const WORLD_ICE: i32 = 2;
+const WORLD_EMBER: i32 = 3;
+const WORLD_GIANT: i32 = 4;
+const WORLD_JUNGLE: i32 = 5;
+const WORLD_SULPHUR: i32 = 6;
+const WORLD_BASIN: i32 = 7;
+const WORLD_ORCHID: i32 = 8;
+
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> globe: Globe;
 
 struct Ground {
@@ -36,21 +47,21 @@ fn bowls(p: vec3<f32>, salt: f32) -> vec2<f32> {
 fn height_at(p: vec3<f32>, kind: i32) -> f32 {
     let q = p + globe.seed.xyz;
     switch kind {
-        case 0: {
+        case WORLD_TEMPERATE: {
             let land = fbm(q * 1.7 + fbm(q * 2.3, 3) * 0.7, 7);
             return max(land + ridged(q * 5.0, 4) * 0.10 - 0.05, 0.505);
         }
-        case 1: { return fbm(q * 2.0, 5) + ridged(q * vec3(3.0, 7.0, 3.0), 5) * 0.22; }
-        case 2: { return fbm(q * 2.4, 5) * 0.6 - ridged(q * 3.2, 5) * 0.25; }
-        case 3: { return ridged(q * 2.6 + fbm(q * 1.4, 3), 6); }
-        case 5: {
+        case WORLD_DESERT: { return fbm(q * 2.0, 5) + ridged(q * vec3(3.0, 7.0, 3.0), 5) * 0.22; }
+        case WORLD_ICE: { return fbm(q * 2.4, 5) * 0.6 - ridged(q * 3.2, 5) * 0.25; }
+        case WORLD_EMBER: { return ridged(q * 2.6 + fbm(q * 1.4, 3), 6); }
+        case WORLD_JUNGLE: {
             // More land than sea, and rivers that lead there.
             let land = fbm(q * 2.1 + fbm(q * 2.9, 3) * 0.9, 7) + 0.045;
             return max(land - pow(ridged(q * 4.2, 4), 9.0) * 0.16, 0.505);
         }
-        case 6: { return fbm(q * 3.2 + fbm(q * 2.0, 3) * 1.4, 6) * 0.5 - vents(p).x * 0.07; }
-        case 7: { return fbm(q * 1.6, 4) * 0.45 + (bowls(q * 3.2, 1.0).x * 0.30 + bowls(q * 9.0, 7.0).x * 0.115) * 0.65 + fbm(q * 19.0, 4) * 0.06; }
-        case 8: { return max(fbm(q * 1.9 + fbm(q * 1.6, 4) * 1.1, 7) + 0.01, 0.490); }
+        case WORLD_SULPHUR: { return fbm(q * 3.2 + fbm(q * 2.0, 3) * 1.4, 6) * 0.5 - vents(p).x * 0.07; }
+        case WORLD_BASIN: { return fbm(q * 1.6, 4) * 0.45 + (bowls(q * 3.2, 1.0).x * 0.30 + bowls(q * 9.0, 7.0).x * 0.115) * 0.65 + fbm(q * 19.0, 4) * 0.06; }
+        case WORLD_ORCHID: { return max(fbm(q * 1.9 + fbm(q * 1.6, 4) * 1.1, 7) + 0.01, 0.490); }
         default: { return 0.0; }
     }
 }
@@ -239,8 +250,8 @@ fn ground(p: vec3<f32>, kind: i32) -> Ground {
     let q = p + globe.seed.xyz;
     let h = height_at(p, kind);
     switch kind {
-        case 0: { return temperate(p, h); }
-        case 1: {
+        case WORLD_TEMPERATE: { return temperate(p, h); }
+        case WORLD_DESERT: {
             // Red or sand-coloured, with frost at the poles and dust in the lowlands.
             let hue = fract(globe.seed.x * 0.137);
             let band = noise(vec3(0.0, h * 26.0, 0.0) + q * 1.5);
@@ -250,7 +261,7 @@ fn ground(p: vec3<f32>, kind: i32) -> Ground {
             let frost = smoothstep(0.86, 0.93, abs(p.y) + (fbm(q * 6.0, 4) - 0.5) * 0.22);
             return Ground(mix(c, vec3(0.66, 0.65, 0.64), frost), h, 0.0, vec3(0.0));
         }
-        case 2: {
+        case WORLD_ICE: {
             let crack = smoothstep(0.70, 0.92, ridged(q * 3.2, 5) * 1.25);
             var c = mix(vec3(0.60, 0.68, 0.74), vec3(0.14, 0.27, 0.36), crack * 0.8);
             c = mix(c, vec3(0.40, 0.33, 0.29), smoothstep(0.55, 0.75, noise(q * 5.0)) * 0.35);
@@ -258,7 +269,7 @@ fn ground(p: vec3<f32>, kind: i32) -> Ground {
             let line = pow(ridged(q * vec3(1.6, 3.4, 1.9) + fbm(q * 2.0, 3) * 0.8, 3), 14.0) * 9.0;
             return Ground(mix(c, vec3(0.30, 0.150, 0.095), min(line, 1.0) * 0.7), h, 0.25, vec3(0.0));
         }
-        case 3: {
+        case WORLD_EMBER: {
             let seam = smoothstep(0.34, 0.20, h);
             // Finer cracks between the plates, brightest near the open seams.
             let crack = pow(ridged(q * 7.0 + fbm(q * 5.0, 3), 4), 9.0) * 3.0 * smoothstep(0.62, 0.32, h);
@@ -266,10 +277,10 @@ fn ground(p: vec3<f32>, kind: i32) -> Ground {
             let c = mix(vec3(0.030, 0.026, 0.026), vec3(0.085, 0.060, 0.050), smoothstep(0.3, 0.7, h));
             return Ground(c, h, 0.0, vec3(5.5, 0.85, 0.10) * (seam * seam + min(crack, 1.0) * 0.45) * pulse);
         }
-        case 5: { return jungle(p, h); }
-        case 6: { return sulphur(p, h); }
-        case 7: { return basin(p, h); }
-        case 8: { return orchid(p, h); }
+        case WORLD_JUNGLE: { return jungle(p, h); }
+        case WORLD_SULPHUR: { return sulphur(p, h); }
+        case WORLD_BASIN: { return basin(p, h); }
+        case WORLD_ORCHID: { return orchid(p, h); }
         default: { return giant(p); }
     }
 }
@@ -315,7 +326,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let g = ground(p, kind);
     var n = up;
     // Nobody sees relief where the star does not reach, and it takes two more looks at the height field.
-    if kind != 4 && facing > -0.10 {
+    if kind != WORLD_GIANT && facing > -0.10 {
         // Relief from the slope of the height field, sampled finer the closer you are.
         let e = clamp(distance(view.world_position.xyz, in.world_position.xyz) / globe.body.w * 0.0016, 0.0009, 0.006);
         let tx = normalize(cross(p, vec3(0.13, 0.98, 0.15)));
@@ -340,13 +351,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var albedo = g.albedo;
     var gloss = g.gloss;
     var cover = 0.0;
-    if kind == 0 || kind == 5 || kind == 8 {
+    if kind == WORLD_TEMPERATE || kind == WORLD_JUNGLE || kind == WORLD_ORCHID {
         cover = clouds(p);
         // Clouds cast a soft shadow, offset towards the star.
         if shade > 0.0 && cover < 1.0 {
             shade *= 1.0 - 0.55 * clouds(normalize(p + spin * sun * 0.011)) * (1.0 - cover);
         }
-        albedo = mix(albedo, select(vec3(0.80), vec3(0.76, 0.66, 0.82), kind == 8), cover);
+        albedo = mix(albedo, select(vec3(0.80), vec3(0.76, 0.66, 0.82), kind == WORLD_ORCHID), cover);
         gloss *= 1.0 - cover;
         shade = mix(shade, max(facing, 0.0), cover * 0.7);
     }
@@ -362,7 +373,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     c += light * gloss * fresnel * pow(max(dot(n, half_way), 0.0), 260.0) * 22.0 * day;
 
     let night = 1.0 - day;
-    let glow = select(1.0, night * (1.0 - cover * 0.9), kind == 0 || kind == 5 || kind == 8);
+    let glow = select(1.0, night * (1.0 - cover * 0.9), kind == WORLD_TEMPERATE || kind == WORLD_JUNGLE || kind == WORLD_ORCHID);
     c += g.glow * glow;
     c += albedo * vec3(0.0009, 0.0011, 0.0016);
     return vec4(c, 1.0);

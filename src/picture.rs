@@ -44,6 +44,8 @@ pub struct Picture {
 }
 
 impl Picture {
+    pub fn drawn(&self) -> UVec2 { self.drawn }
+
     pub fn describe(&self) -> String {
         let (d, w) = (self.drawn, self.view);
         if d == w { format!("{} × {}", w.x, w.y) } else { format!("{} × {}, shown at {} × {}", d.x, d.y, w.x, w.y) }

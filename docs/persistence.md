@@ -28,9 +28,15 @@ Deletion removes the selected active pilot directory including its backups. The 
 
 ## Reading earlier formats
 
-[The decoder](../src/career/disk.rs) reads regular files with a 2 MiB limit for careers, 4 KiB for metadata and 64 KiB for settings. Read the version before decoding fields. Version 1 accepts either the original 12 cargo slots or all 15. Pad the shorter hold and its paid totals with zeroes. Version 2 requires all 15. Keep the order of GOODS and add defaults and migration coverage for new fields.
+[The decoder](../src/career/disk.rs) reads regular files with a 2 MiB limit for careers, 4 KiB for metadata and 64 KiB for settings. Read the version before decoding fields. Version 1 accepts either the original 12 cargo slots or all 15. Pad the shorter hold and its paid totals with zeroes. Versions 2 and 3 require all 15. Keep the order of GOODS and add defaults and migration coverage for new fields.
+
+Later version 2 checkpoints introduced two symbols, retained in version 3. `generation` is `drift_v1` and `ship` is `saltwing`. A missing field implies its historical value. Reject unknown symbols and NPC designs before starting a session. System numbers still refer to the same seed and generation. Numeric job and pilot IDs retain their wire representation. The [owned ship](../src/career/ship.rs) serializes into the same flat fuel, hull, hold, paid and fittings fields. A new generation or playable design that an older reader could misinterpret requires a save version change.
 
 Validate systems and job destinations, counts, escort sizes, progression, tier limits, fuel and hull, stock shifts, cargo capacity, paid values and money before constructing a live [Career](../src/career.rs). Missing, malformed and newer data have separate error paths. A failed import stays in place. A damaged pilot stays visible and a newer pilot requires a newer game. Neither starts a blank career.
+
+## Ship condition at a berth
+
+On launch [Ship::new](../src/combat.rs) reads the stored hull fraction. Damage stays on the live ship across ticks and jumps. When the cradle clamps, [docking](../src/play/docking.rs) passes the live fraction to [Law::berth](../src/law.rs), which settles any surrender and records the berth in the career. Entering the station checkpoints that state. Repair changes the stored fraction for the next launch. Shield charge and heat stay with the live ship. Repairs cap the stored hull at 1.0. The decoder accepts earlier rounding up to 1.00001, normalizes it to 1.0 and rejects larger values. The hull field keeps its original meaning in all three versions.
 
 ## Writing and recovery
 
@@ -40,10 +46,16 @@ Validate the serialized state and check the existing file before replacement. Wr
 
 Recover chooses the newest readable backup, falling back to the migration copy. Recovery saves a readable current checkpoint to history when it changes, or preserves malformed bytes separately. It refuses to overwrite a newer format. An absent backup gives no recovery button. Inspection alone never renames a damaged file.
 
-[The UI](../src/ui.rs) updates the saved day only after success. On failure it retains the live state and the pending action. Retry writes that state and then completes the pending action without repeating a purchase. Quitting without saving requires an explicit choice. Retirement renames the last checkpoint. A failed retirement offers retry or a return to the station.
+[The station](../src/ui/trading.rs) updates the saved day only after success. On failure it retains the live state and the pending action. Retry writes that state and then completes the pending action without repeating a purchase. Quitting without saving requires an explicit choice. Retirement renames the last checkpoint. A failed retirement offers retry or a return to the station.
 
 Run `just compatibility-local` using [synthetic fixtures](../tests/fixtures/). See [decision 003](decisions/003-career-persistence.md), [testing](testing.md) and [write timings](performance.md).
 
-## Later gameplay migrations
+## Version 3 migration
 
-Preserve old prices as legacy writs under the old clearing rules until settled. Never infer past crimes from kills. Keep total quantities and paid costs. Zero-cost captives count as rescued. Preserve the old purchased classification for ambiguous mixed cargo. New acquisitions track actual provenance. Move fittings, hull, fuel and hold into one active owned ship, retaining the original design.
+The split balances and rescue count affect gameplay. Version 3 prevents older readers from silently dropping them. [The version 3 fixture](../tests/fixtures/apex-v3.json) combines all three balances with a mixed hold.
+
+- Move the version 1 or 2 `price` into `writs.legacy` exactly once, defaulting to zero when absent. Start `writs.criminal` and `writs.private` at zero. Kill counts provide no evidence of past crimes. All three amounts must be nonnegative and within the money limit.
+- Preserve `hold` and `paid`. In an old career, set `rescued` to the entire captive count when the total cost is zero. Any positive total keeps the previous classification of the whole group as purchased. New rescues count individually.
+- Require both `writs` and `rescued` in version 3. Reject conflicting old and new fields, rescues beyond the hold, costs without purchases, purchases without cost and paid totals above the per-unit limit. Save the original bytes before replacing an older checkpoint.
+
+See [collection and sale rules](content.md) for what happens after migration.

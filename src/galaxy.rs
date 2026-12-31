@@ -10,11 +10,26 @@ const LINK: f32 = 6.6;
 const SPACING: f32 = 2.4;
 pub const HOME: usize = 0;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SystemId(pub usize);
+
+/// A saved system number is meaningful only with its generation and seed.
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Generation {
+    #[default]
+    #[serde(rename = "drift_v1")]
+    DriftV1,
+}
+
 /// SplitMix64. Small, fast, and stable across versions, so a seed always gives the same Drift.
 #[derive(Clone, Debug)]
 pub struct Rng(u64);
 
 impl Rng {
+    #[cfg(test)]
+    pub fn state(&self) -> u64 { self.0 }
+
     pub fn new(seed: u64) -> Self {
         Self(seed ^ 0x5A11_0D21_F7C3_9B4D)
     }
@@ -50,6 +65,13 @@ pub enum Trade {
 }
 
 impl Trade {
+    pub const fn column(self) -> usize {
+        match self {
+            Self::Quarry => 0, Self::Orchard => 1, Self::Foundry => 2,
+            Self::Cistern => 3, Self::Archive => 4, Self::Outpost => 5,
+        }
+    }
+
     pub const ALL: [Self; 6] = [Self::Quarry, Self::Orchard, Self::Foundry, Self::Cistern, Self::Archive, Self::Outpost];
     pub fn label(self) -> &'static str {
         match self {
@@ -112,7 +134,7 @@ impl Harbour {
     }
 }
 
-/// Surface types, in the order `planet.wesl` numbers them.
+/// Surface types have stable shader codes independent of declaration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum World {
     Temperate,
@@ -127,6 +149,23 @@ pub enum World {
 }
 
 impl World {
+    #[cfg(test)]
+    pub const ALL: [Self; 9] = [Self::Temperate, Self::Desert, Self::Ice, Self::Ember, Self::Giant, Self::Jungle, Self::Sulphur, Self::Basin, Self::Orchid];
+
+    pub const fn shader(self) -> u8 {
+        match self {
+            Self::Temperate => 0,
+            Self::Desert => 1,
+            Self::Ice => 2,
+            Self::Ember => 3,
+            Self::Giant => 4,
+            Self::Jungle => 5,
+            Self::Sulphur => 6,
+            Self::Basin => 7,
+            Self::Orchid => 8,
+        }
+    }
+
     /// The first roll only says how warm a place is. What came of it is up to the seed.
     fn grown(self, seed: u64) -> Self {
         let pick = |from: [Self; 4]| from[(seed >> 13) as usize % 4];
@@ -190,6 +229,14 @@ impl Galaxy {
     /// Every system is hung within `LINK` of an earlier one, so the whole
     /// Drift can be reached with the drive the player starts with.
     pub fn new(seed: u64, count: usize) -> Self {
+        Self::generate(Generation::default(), seed, count)
+    }
+
+    pub fn generate(generation: Generation, seed: u64, count: usize) -> Self {
+        match generation { Generation::DriftV1 => Self::drift_v1(seed, count) }
+    }
+
+    fn drift_v1(seed: u64, count: usize) -> Self {
         let mut rng = Rng::new(seed);
         let mut names = HashSet::new();
         let mut systems: Vec<System> = Vec::with_capacity(count);
@@ -375,5 +422,21 @@ mod compatibility {
             sample.id ^= 1;
             assert!(!matches(&g, &sample));
         }
+    }
+}
+
+#[cfg(test)]
+mod catalogue_compatibility {
+    use super::*;
+
+    #[test]
+    fn world_and_trade_numbers_are_explicit() {
+        use World::*;
+        let historical = [Temperate, Desert, Ice, Ember, Giant, Jungle, Sulphur, Basin, Orchid];
+        assert_eq!(World::ALL.len(), historical.len());
+        for (code, world) in historical.into_iter().enumerate() {
+            assert_eq!(world.shader() as usize, code, "{world:?}");
+        }
+        assert_eq!(Trade::ALL.map(Trade::column), [0, 1, 2, 3, 4, 5]);
     }
 }

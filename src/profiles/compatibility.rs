@@ -11,20 +11,20 @@ fn import_once_with_a_rebuildable_index() {
         fs::write(root.join(ARCHIVE), v1).unwrap();
         let list = catalog(root, Level::Hard).unwrap();
         assert_eq!(list.entries.len(), 2);
-        assert_eq!(list.first(), Some(1));
-        assert_eq!(fs::read(slot(root, 1).join(BEFORE)).unwrap(), v1);
+        assert_eq!(list.first(), Some(CareerId(1)));
+        assert_eq!(fs::read(slot(root, CareerId(1)).join(BEFORE)).unwrap(), v1);
         assert_eq!(fs::read(root.join("career.json")).unwrap(), v1);
         fs::write(root.join("profiles.json"), b"broken").unwrap();
         let list = catalog(root, Level::Easy).unwrap();
         assert_eq!(list.entries.len(), 2);
         let rebuilt: Vec<Profile> = serde_json::from_slice(&fs::read(root.join("profiles.json")).unwrap()).unwrap();
         assert_eq!(rebuilt.len(), 2);
-        assert_eq!(resume(root, 1).unwrap().1.level, Level::Hard);
-        assert!(resume(root, 2).is_err());
-        assert!(rename(root, 2, "changed").is_err());
-        assert!(delete(root, 2).is_err());
-        assert!(recover(root, 2).is_err());
-        delete(root, 1).unwrap();
+        assert_eq!(resume(root, CareerId(1)).unwrap().1.level, Level::Hard);
+        assert!(resume(root, CareerId(2)).is_err());
+        assert!(rename(root, CareerId(2), "changed").is_err());
+        assert!(delete(root, CareerId(2)).is_err());
+        assert!(recover(root, CareerId(2)).is_err());
+        delete(root, CareerId(1)).unwrap();
         assert!(catalog(root, Level::Normal).unwrap().first().is_none());
     });
 }
@@ -56,7 +56,7 @@ fn duplicate_names_are_labels_and_copies_are_independent() {
         assert_eq!(resume(root, one.id).unwrap().2.credits, 600);
         assert!(recover(root, two.id).is_err());
         assert!(rename(root, two.id, "  ").is_err());
-        assert!(resume(root, 1).is_err());
+        assert!(resume(root, CareerId(1)).is_err());
     });
 }
 

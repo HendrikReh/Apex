@@ -2,25 +2,29 @@
 
 use crate::{
     career::Career,
-    galaxy::{BASE_RANGE, Galaxy, Rng},
+    galaxy::{BASE_RANGE, Galaxy, Rng, SystemId},
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Task {
     /// Bounty hunting: one named raider, last seen somewhere.
-    Hunt { name: String, system: usize },
+    Hunt { name: String, system: SystemId },
     /// A hired gun for the Muster: thin out the raiders in a system.
-    Clear { system: usize, left: u32, of: u32 },
+    Clear { system: SystemId, left: u32, of: u32 },
     /// A hired gun for someone who gives no name: sink haulers. Against the law everywhere.
-    Sink { system: usize, left: u32, of: u32 },
+    Sink { system: SystemId, left: u32, of: u32 },
     /// A bodyguard: see haulers safely to another station.
-    Escort { to: usize, left: u32, of: u32 },
+    Escort { to: SystemId, left: u32, of: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Job {
-    pub id: u64,
+    pub id: JobId,
     pub task: Task,
     /// For the whole job. Escorts are paid by the ship.
     pub pay: i64,
@@ -36,8 +40,8 @@ const FRESH: f32 = 3.0;
 impl Job {
     pub fn place(&self) -> usize {
         match self.task {
-            Task::Hunt { system, .. } | Task::Clear { system, .. } | Task::Sink { system, .. } => system,
-            Task::Escort { to, .. } => to,
+            Task::Hunt { system, .. } | Task::Clear { system, .. } | Task::Sink { system, .. } => system.0,
+            Task::Escort { to, .. } => to.0,
         }
     }
     pub fn lawful(&self) -> bool {
@@ -111,26 +115,26 @@ pub fn board(galaxy: &Galaxy, system: usize, day: f32) -> Vec<Job> {
         let (task, pay) = if roll < shady {
             let to = place(&mut rng, false);
             let of = 1 + rng.below(2) as u32;
-            (Task::Sink { system: to, left: of, of }, of as i64 * 1_150 + (far(to) * 45.0) as i64)
+            (Task::Sink { system: SystemId(to), left: of, of }, of as i64 * 1_150 + (far(to) * 45.0) as i64)
         } else if roll < shady + (1.0 - shady) * 0.40 {
             let to = place(&mut rng, false);
             let of = [1, 2, 2, 3, 4][rng.below(5)];
             let risk = 1.6 - galaxy.systems[to].order;
-            (Task::Escort { to, left: of, of }, (of as f32 * (190.0 + far(to) * 34.0) * risk) as i64)
+            (Task::Escort { to: SystemId(to), left: of, of }, (of as f32 * (190.0 + far(to) * 34.0) * risk) as i64)
         } else if roll < shady + (1.0 - shady) * 0.72 {
             let to = place(&mut rng, true);
-            (Task::Hunt { name: nickname(&mut rng), system: to }, 650 + (far(to) * 50.0) as i64 + rng.below(60) as i64 * 10)
+            (Task::Hunt { name: nickname(&mut rng), system: SystemId(to) }, 650 + (far(to) * 50.0) as i64 + rng.below(60) as i64 * 10)
         } else {
             let to = place(&mut rng, true);
             let of = 2 + rng.below(4) as u32;
-            (Task::Clear { system: to, left: of, of }, of as i64 * 230 + (far(to) * 40.0) as i64)
+            (Task::Clear { system: SystemId(to), left: of, of }, of as i64 * 230 + (far(to) * 40.0) as i64)
         };
         // No two of a kind for the same place.
-        let same = |j: &Job| j.place() == match task { Task::Hunt { system, .. } | Task::Clear { system, .. } | Task::Sink { system, .. } => system, Task::Escort { to, .. } => to } && std::mem::discriminant(&j.task) == std::mem::discriminant(&task);
+        let same = |j: &Job| j.place() == match task { Task::Hunt { system, .. } | Task::Clear { system, .. } | Task::Sink { system, .. } => system.0, Task::Escort { to, .. } => to.0 } && std::mem::discriminant(&j.task) == std::mem::discriminant(&task);
         if jobs.iter().any(same) {
             continue;
         }
-        let id = here.seed ^ round << 8 ^ i as u64;
+        let id = JobId(here.seed ^ round << 8 ^ i as u64);
         jobs.push(Job { id, task, pay: pay / 10 * 10, by: (round as f32 + 1.0) * FRESH + 6.0 });
     }
     jobs
@@ -148,7 +152,7 @@ impl Career {
     pub fn offers(&self, galaxy: &Galaxy) -> Vec<Job> {
         board(galaxy, self.system, self.day).into_iter().filter(|j| !self.taken.contains(&j.id)).collect()
     }
-    pub fn accept(&mut self, galaxy: &Galaxy, id: u64) -> Option<&'static str> {
+    pub fn accept(&mut self, galaxy: &Galaxy, id: JobId) -> Option<&'static str> {
         let Some(job) = self.offers(galaxy).into_iter().find(|j| j.id == id) else { return Some("Somebody else took it.") };
         if self.jobs.len() >= MOST {
             return Some("Three jobs are enough for one ship.");
@@ -165,7 +169,7 @@ impl Career {
         self.jobs.push(job);
         None
     }
-    pub fn drop_job(&mut self, id: u64) {
+    pub fn drop_job(&mut self, id: JobId) {
         self.jobs.retain(|j| j.id != id);
     }
     /// Takes back the jobs nobody is waiting for any more.
@@ -175,7 +179,7 @@ impl Career {
         self.jobs = still;
         late
     }
-    fn paid_for(&mut self, id: u64, pay: i64) {
+    fn paid_for(&mut self, id: JobId, pay: i64) {
         self.drop_job(id);
         self.credits += pay;
         self.record.jobs += 1;
@@ -183,13 +187,13 @@ impl Career {
     }
 
     /// A raider went down to the player's lances. Returns what that finished.
-    pub fn raider_down(&mut self, mark: Option<u64>) -> Vec<(String, i64)> {
+    pub fn raider_down(&mut self, mark: Option<JobId>) -> Vec<(String, i64)> {
         let here = self.system;
         let mut done = vec![];
         for j in &mut self.jobs {
             match &mut j.task {
                 Task::Hunt { .. } if mark == Some(j.id) => done.push((j.id, j.title(), j.pay)),
-                Task::Clear { system, left, .. } if *system == here => {
+                Task::Clear { system, left, .. } if system.0 == here => {
                     *left = left.saturating_sub(1);
                     if *left == 0 {
                         done.push((j.id, j.title(), j.pay));
@@ -206,7 +210,7 @@ impl Career {
         let mut done = vec![];
         for j in &mut self.jobs {
             if let Task::Sink { system, left, .. } = &mut j.task
-                && *system == here
+                && system.0 == here
             {
                 *left = left.saturating_sub(1);
                 if *left == 0 {
@@ -216,7 +220,7 @@ impl Career {
         }
         self.close(done)
     }
-    fn close(&mut self, done: Vec<(u64, String, i64)>) -> Vec<(String, i64)> {
+    fn close(&mut self, done: Vec<(JobId, String, i64)>) -> Vec<(String, i64)> {
         done.into_iter()
             .map(|(id, title, pay)| {
                 self.paid_for(id, pay);
@@ -225,7 +229,7 @@ impl Career {
             .collect()
     }
     /// One ship of the convoy has arrived, or never will. Returns the pay for it and how many are still out there.
-    pub fn convoy(&mut self, id: u64, arrived: bool) -> Option<(i64, u32)> {
+    pub fn convoy(&mut self, id: JobId, arrived: bool) -> Option<(i64, u32)> {
         let j = self.jobs.iter_mut().find(|j| j.id == id)?;
         let Task::Escort { left, of, .. } = &mut j.task else { return None };
         *left = left.saturating_sub(1);
@@ -251,7 +255,7 @@ mod tests {
 
     fn with(task: Task) -> Career {
         let mut c = Career::new(1);
-        c.jobs.push(Job { id: 7, task, pay: 900, by: 9.0 });
+        c.jobs.push(Job { id: JobId(7), task, pay: 900, by: 9.0 });
         c
     }
 
@@ -288,36 +292,36 @@ mod tests {
 
     #[test]
     fn a_bounty_is_paid_for_the_right_raider_only() {
-        let mut c = with(Task::Hunt { name: "Old Finch".into(), system: 0 });
-        assert!(c.raider_down(None).is_empty() && c.raider_down(Some(8)).is_empty());
-        assert_eq!(c.raider_down(Some(7)).len(), 1);
+        let mut c = with(Task::Hunt { name: "Old Finch".into(), system: SystemId(0) });
+        assert!(c.raider_down(None).is_empty() && c.raider_down(Some(JobId(8))).is_empty());
+        assert_eq!(c.raider_down(Some(JobId(7))).len(), 1);
         assert_eq!((c.credits, c.jobs.len(), c.record.jobs), (1_500, 0, 1));
     }
 
     #[test]
     fn hired_guns_are_paid_when_the_last_one_falls_and_only_in_the_right_place() {
-        let mut c = with(Task::Clear { system: 3, left: 2, of: 2 });
+        let mut c = with(Task::Clear { system: SystemId(3), left: 2, of: 2 });
         assert!(c.raider_down(None).is_empty());
         c.system = 3;
         assert!(c.raider_down(None).is_empty());
         assert_eq!(c.raider_down(None).len(), 1);
-        let mut c = with(Task::Sink { system: 0, left: 1, of: 1 });
+        let mut c = with(Task::Sink { system: SystemId(0), left: 1, of: 1 });
         assert_eq!((c.hauler_down().len(), c.credits), (1, 1_500));
     }
 
     #[test]
     fn a_convoy_pays_by_the_ship() {
-        let mut c = with(Task::Escort { to: 4, left: 3, of: 3 });
-        assert_eq!(c.convoy(7, false), Some((0, 2)));
-        assert_eq!(c.convoy(7, true), Some((300, 1)));
-        assert_eq!(c.convoy(7, true), Some((300, 0)));
+        let mut c = with(Task::Escort { to: SystemId(4), left: 3, of: 3 });
+        assert_eq!(c.convoy(JobId(7), false), Some((0, 2)));
+        assert_eq!(c.convoy(JobId(7), true), Some((300, 1)));
+        assert_eq!(c.convoy(JobId(7), true), Some((300, 0)));
         assert_eq!((c.credits, c.jobs.len(), c.record.jobs, c.record.guarded), (1_200, 0, 1, 2));
-        assert_eq!(c.convoy(7, true), None);
+        assert_eq!(c.convoy(JobId(7), true), None);
     }
 
     #[test]
     fn late_jobs_are_taken_back() {
-        let mut c = with(Task::Clear { system: 3, left: 2, of: 2 });
+        let mut c = with(Task::Clear { system: SystemId(3), left: 2, of: 2 });
         assert!(c.overdue().is_empty());
         c.day = 9.5;
         assert_eq!((c.overdue().len(), c.jobs.len()), (1, 0));

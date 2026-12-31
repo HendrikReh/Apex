@@ -8,7 +8,7 @@ Clock-selected galaxies confound comparisons and make encounter failures hard to
 
 ## Decision
 
-Default developer runs to seed 1984 with an explicit override. Keep player variation. Extend toward tick-based input replay on the same build and platform.
+Default developer runs to seed 1984 with an explicit override. Keep player variation. Replay recorded tick inputs on the same build and platform.
 
 ## Consequences
 

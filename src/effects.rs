@@ -90,7 +90,7 @@ impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((MaterialPlugin::<Flame>::default(), MaterialPlugin::<Blast>::default(), MaterialPlugin::<Tunnel>::default()))
             .add_systems(Startup, load)
-            .add_systems(Update, puffs)
+            .add_systems(Update, puffs.in_set(crate::play::clock::Present))
             .add_systems(PostUpdate, tunnel.before(TransformSystems::Propagate));
     }
 }
@@ -134,15 +134,17 @@ pub fn lathe(around: u32, along: u32, shape: impl Fn(f32) -> (f32, f32)) -> Mesh
 pub fn explode(commands: &mut Commands, ball: &Ball, blasts: &mut Assets<Blast>, at: Vec3, drift: Vec3, size: f32) {
     let mut rng = Rng::new((at.x * 31.0 + at.y * 17.0 + at.z * 5.0).to_bits() as u64);
     let mut puff = |offset: Vec3, delay: f32, life: f32, to: f32, kind: f32, power: f32, light: f32| {
-        commands.spawn((
+        let mut entity = commands.spawn((
             InSystem,
             Puff { age: -delay, life, from: to * 0.22, to, light },
             Mesh3d(ball.0.clone()),
             MeshMaterial3d(blasts.add(Blast { params: Vec4::new(0.0, rng.range(0.0, 60.0), kind, power), side: Vec4::ZERO })),
             NotShadowCaster,
-            PointLight { color: Color::srgb(1.0, 0.55, 0.22), intensity: 0.0, range: size * 70.0, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(at + offset + drift * delay).with_scale(Vec3::splat(0.001)),
         ));
+        if light > 0.0 {
+            entity.insert(PointLight { color: Color::srgb(1.0, 0.55, 0.22), intensity: 0.0, range: size * 70.0, shadow_maps_enabled: false, ..default() });
+        }
     };
     puff(Vec3::ZERO, 0.0, 0.28, size * 6.5, 1.0, 34.0, 1.2e9);
     puff(Vec3::ZERO, 0.0, 1.5, size * 3.0, 0.0, 30.0, 5.0e8);
@@ -210,5 +212,27 @@ fn tunnel(
         if let Some(mut m) = tunnels.get_mut(&material.0) {
             m.settings = Vec4::new(solid, flash, 3.0, 0.0);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn explosions_light_only_two_puffs_and_expire() {
+    let mut app = App::new();
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_secs(2));
+    app.insert_resource(time).init_resource::<Assets<Blast>>().add_systems(Update, puffs);
+    for _ in 0..3 {
+        let w = app.world_mut();
+        w.resource_scope(|w, mut blasts: Mut<Assets<Blast>>| {
+            explode(&mut w.commands(), &Ball(default()), &mut blasts, Vec3::ZERO, Vec3::ZERO, 1.0);
+        });
+        w.flush();
+        assert_eq!(w.query::<&Puff>().iter(w).count(), 7);
+        assert_eq!(w.query::<&PointLight>().iter(w).count(), 2);
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.query::<&Puff>().iter(w).count(), 0);
+        assert_eq!(w.query::<&PointLight>().iter(w).count(), 0);
     }
 }

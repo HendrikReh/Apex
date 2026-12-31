@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::{
     flight::Mind,
-    play::{Course, Deed, Hands, Life, Player, Screen, Sparks, Target, Traffic, spawn_ship},
+    play::{clock::{Rules, Simulation, Tick}, input::Input, Course, Deed, Hands, Life, Player, Screen, Sparks, Target, Traffic, Pilot, spawn_ship},
     folk::Side,
     scene::Models,
 };
@@ -57,20 +57,21 @@ pub struct TutorPlugin;
 
 impl Plugin for TutorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Tutor>().add_systems(Update,
-            (watch, drone.run_if(in_state(Screen::Flight))).chain()
-                .after(crate::play::FlightStep).run_if(crate::ui::uncovered).run_if(crate::play::outside_tunnel)
-                .run_if(|screen: Res<State<Screen>>| matches!(screen.get(), Screen::Flight | Screen::Docked)),
-        );
+        app.init_resource::<Tutor>()
+            .add_systems(Tick, (watch, drone).chain().after(Rules).run_if(crate::play::outside_tunnel))
+            .add_systems(Update, watch.after(crate::ui::Controls).before(crate::play::clock::Present)
+                .run_if(in_state(Screen::Docked)).run_if(crate::ui::uncovered));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn watch(
-    time: Res<Time>,
+    time: Res<Time<Simulation>>,
     hands: Res<Hands>,
     course: Res<Course>,
+    input: Res<Input>,
     keys: Res<ButtonInput<KeyCode>>,
+    screen: Res<State<Screen>>,
     mut tutor: ResMut<Tutor>,
     mut traffic: ResMut<Traffic>,
     mut life: ResMut<Life>,
@@ -87,7 +88,8 @@ fn watch(
     if !traffic.calm {
         traffic.calm = true;
     }
-    if keys.just_pressed(KeyCode::KeyK) {
+    let skip = if *screen.get() == Screen::Docked { keys.just_pressed(KeyCode::KeyK) } else { input.taps.skip };
+    if skip {
         *tutor = Tutor::default();
         life.0.trained = true;
         return;
@@ -143,7 +145,7 @@ fn drone(
     let ahead = me.translation + me.forward() * 650.0 + me.up() * 40.0;
     let at = Transform::from_translation(ahead).looking_to(*me.right(), Vec3::Y);
     // No `Mind`: it drifts along and never shoots back.
-    let ship = spawn_ship(&mut commands, &models, &fx, Side::Raider, at, at.forward() * 22.0, None, 0.0);
+    let ship = spawn_ship(&mut commands, &models, &fx, Pilot::stock(Side::Raider, 0.0), at, at.forward() * 22.0);
     commands.entity(ship).remove::<Mind>();
     target.0 = Some(ship);
 }

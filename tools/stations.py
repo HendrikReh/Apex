@@ -351,8 +351,11 @@ def trellis(b):
             shade = 0 if b.rng.random() < 0.6 else 1
             for f in set(green.faces) - before:
                 f.material_index = shade
+        # Blender changes the offsets of noise_vector at startup. Keep three fixed channels.
+        offsets = (Vector((0, 0, 0)), Vector((17, 3, 5)), Vector((7, 29, 11)))
         for v in green.verts:
-            v.co += noise.noise_vector(v.co * 0.7) * 0.45
+            p = v.co * 0.7
+            v.co += Vector(tuple(noise.noise(p + offset) for offset in offsets)) * 0.45
         b.add(green, ["leaf", "leaf_young"], 0, place, sharp=180)
         b.tube(at, at + Vector((0, 0, r * 0.72)), 0.45, "machinery", n=8)
         lamps(b, [at + Vector((0, 0, r * 0.74))] + [at + Vector((r * 0.5 * math.cos(a), r * 0.5 * math.sin(a), r * 0.55)) for a in (TAU * i / 5 for i in range(5))], 1.0, "glow_window")

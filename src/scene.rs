@@ -1,5 +1,8 @@
 //! The camera, the models, and the furniture of a star system: station, approach lane and rocks.
 
+#[cfg(test)]
+mod catalogue;
+
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
@@ -34,6 +37,7 @@ use crate::{
     flight::LANE,
     galaxy::{Harbour, System},
     market::GOODS,
+    ships::ShipId,
     sky::{self, Local, Place},
 };
 
@@ -52,6 +56,7 @@ pub struct Station;
 
 /// Something solid that ships and shots can hit.
 #[derive(Component)]
+#[cfg_attr(test, derive(Default))]
 pub struct Rock {
     pub radius: f32,
     spin: Vec3,
@@ -60,16 +65,7 @@ pub struct Rock {
 #[derive(Resource)]
 #[cfg_attr(test, derive(Default))]
 pub struct Models {
-    pub saltwing: Handle<WorldAsset>,
-    pub burr: Handle<WorldAsset>,
-    pub drayman: Handle<WorldAsset>,
-    pub lantern: Handle<WorldAsset>,
-    pub snare: Handle<WorldAsset>,
-    pub moth: Handle<WorldAsset>,
-    pub rampart: Handle<WorldAsset>,
-    pub reeds: Handle<WorldAsset>,
-    pub coil: Handle<WorldAsset>,
-    pub shard: Handle<WorldAsset>,
+    ships: [Handle<WorldAsset>; ShipId::ALL.len()],
     stations: HashMap<Harbour, Handle<WorldAsset>>,
     pub buoy: Handle<WorldAsset>,
     /// One container for each of the `GOODS`.
@@ -82,31 +78,26 @@ pub struct Models {
     pub scrap: [Handle<WorldAsset>; 4],
 }
 
-/// What each of the `GOODS` travels in. A pilot can tell what is drifting there before picking it up.
-const CASES: [&str; GOODS.len()] =
-    ["frost", "larder", "vat", "bales", "skip", "plates", "cask", "crate", "medic", "barrels", "vitrine", "blank", "drums", "longcase", "berth"];
+impl Models {
+    pub fn ship(&self, id: ShipId) -> &Handle<WorldAsset> { &self.ships[id as usize] }
+}
+
+const BUOY: &str = "buoy";
+const PEBBLES: [&str; 2] = ["pebble_0", "pebble_1"];
+const SCRAP: [&str; 4] = ["scrap_0", "scrap_1", "scrap_2", "scrap_3"];
 
 pub fn load_models(mut commands: Commands, server: Res<AssetServer>, mut stones: ResMut<Assets<Stone>>) {
     let scene = |name: &str| server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{name}.glb")));
     let mesh = |name: &str| server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("models/{name}.glb")));
     commands.insert_resource(Models {
-        saltwing: scene("saltwing"),
-        burr: scene("burr"),
-        drayman: scene("drayman"),
-        lantern: scene("lantern"),
-        snare: scene("snare"),
-        moth: scene("moth"),
-        rampart: scene("rampart"),
-        reeds: scene("reeds"),
-        coil: scene("coil"),
-        shard: scene("shard"),
+        ships: ShipId::ALL.map(|id| scene(id.design().model)),
         stations: Harbour::ALL.into_iter().map(|h| (h, scene(h.file()))).collect(),
-        buoy: scene("buoy"),
-        cargo: CASES.map(scene).into(),
+        buoy: scene(BUOY),
+        cargo: GOODS.map(|g| scene(g.container)).into(),
         rocks: Grain::ALL.map(|g| (g, (g.files().iter().map(|f| mesh(f)).collect(), stones.add(stone(g))))).into(),
-        pebbles: ["pebble_0", "pebble_1"].map(mesh),
+        pebbles: PEBBLES.map(mesh),
         crafts: Craft::ALL.map(|c| (c, scene(c.file()))).into(),
-        scrap: ["scrap_0", "scrap_1", "scrap_2", "scrap_3"].map(scene),
+        scrap: SCRAP.map(scene),
     });
 }
 
@@ -200,8 +191,14 @@ pub fn plate_hulls(
 }
 
 pub fn spawn_camera(mut commands: Commands) {
+    // Each cascade is keyed by camera and light. Replacing the light leaves a new set of GPU bindings per jump.
+    commands.spawn((
+        sky::Sunlight,
+        bevy::light::CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 45.0, maximum_distance: 1800.0, ..default() }.build(),
+    ));
     commands.spawn((
         MainCamera,
+        bevy::camera::ShadowLodOrigin,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { fov: FOV, near: 0.2, far: 2_000_000.0, ..default() }),
         Msaa::Off,
@@ -323,6 +320,10 @@ pub fn arrive(
     models: Res<Models>,
     time: Res<Time>,
     mut images: ResMut<Assets<Image>>,
+    sunlight: Single<Entity, With<sky::Sunlight>>,
+    mut dest: ResMut<sky::prepare::Destination>,
+    probe: Option<Res<sky::prepare::Upload>>,
+    mut last: Cached<Option<std::time::Instant>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut grounds: ResMut<Assets<sky::Ground>>,
     mut airs: ResMut<Assets<sky::Air>>,
@@ -330,13 +331,18 @@ pub fn arrive(
     mut stars: ResMut<Assets<sky::StarGlow>>,
     mut backdrops: ResMut<Assets<sky::Backdrop>>,
 ) {
+    if let Some(start) = last.take() { eprintln!("APEX_SKY arrival_to_next_update={:?}", start.elapsed()); }
     let Some(Arrive(to)) = arrivals.read().last() else { return };
+    *last = probe.as_ref().map(|_| std::time::Instant::now());
     let system = &drift.0.systems[*to];
+    let nebula = dest.take(system.seed, &mut images, probe.as_deref());
+    let start = std::time::Instant::now();
     let place = sky::spawn(
-        &mut commands, system, time.elapsed_secs(), &mut images, &mut meshes, &mut grounds, &mut airs, &mut rings, &mut stars, &mut backdrops,
+        &mut commands, system, *sunlight, time.elapsed_secs(), nebula, &mut meshes, &mut grounds, &mut airs, &mut rings, &mut stars, &mut backdrops,
     );
     furnish(&mut commands, system, &models, place.to_sun);
     commands.insert_resource(place);
+    if probe.is_some() { eprintln!("APEX_SKY scene_commands={:?}", start.elapsed()); }
 }
 
 #[derive(Resource)]
