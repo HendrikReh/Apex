@@ -103,6 +103,8 @@ fn pilots(time: Res<Time<Simulation>>, traffic: Res<Traffic>, mut ships: Query<(
             .iter()
             // Raiders pick on the weak. They leave anyone in a uniform alone until it shoots first.
             .filter(|(e, _, _, s)| *e != me && enemies(*side, *s, quarrel) && !(*side == Side::Raider && matches!(s, Side::Warden | Side::Muster | Side::Hunter) && ship.struck_by() != Some(*s)))
+            // During the lessons the only raider is the practice drone, and that one is for the pilot.
+            .filter(|(_, _, _, s)| !(traffic.calm && *s == Side::Raider))
             .map(|f| (f, f.1.distance(at.translation)))
             // A smuggler only runs once the law is close.
             .filter(|(_, d)| *d < if *side == Side::Smuggler { 1500.0 } else { 5000.0 } && !side.meek())

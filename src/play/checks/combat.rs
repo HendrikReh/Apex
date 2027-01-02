@@ -363,3 +363,31 @@ fn only_the_hunter_carrying_the_writ_can_clear_it() {
     assert!(!w.resource::<Traffic>().quarrel().writ);
     assert_eq!(w.resource::<Life>().0.writs, crate::career::Writs { criminal: 750, private: 25, legacy: 0 });
 }
+
+#[test]
+fn only_the_pilot_in_training_shoots_the_practice_drone() {
+    let (mut app, me) = flight();
+    let w = app.world_mut();
+    let mut tutor = Tutor::start();
+    tutor.step = Some(4);
+    w.insert_resource(tutor);
+    // The station sends its wardens by itself. The Muster only comes now and then.
+    let guard = target(w, Side::Muster, STATION + Vec3::new(300.0, 200.0, -1500.0));
+    w.entity_mut(guard).insert(Mind::Cruise(STATION + Vec3::new(-700.0, 200.0, -2600.0)));
+    tick(&mut app);
+    let drone = app.world().resource::<Target>().0.expect("a drone to shoot at");
+    for _ in 0..30 * 60 { tick(&mut app); }
+    let w = app.world_mut();
+    assert_eq!(w.query::<&Side>().iter(w).filter(|s| **s == Side::Warden).count(), 2);
+    let ship = w.get::<Ship>(drone).expect("somebody shot the drone");
+    assert_eq!((ship.struck_by(), ship.shield_share(), ship.hull_share()), (None, 1.0, 1.0));
+    assert_eq!(w.query::<&Pod>().iter(w).count(), 0);
+    assert!(w.get::<Ship>(me).is_some());
+    // After the lessons it is a raider like any other. That also shows that they could have reached it.
+    w.insert_resource(Tutor::default());
+    for _ in 0..30 * 60 {
+        tick(&mut app);
+        if app.world().get::<Ship>(drone).is_none() { return; }
+    }
+    panic!("the wardens leave raiders alone after the lessons");
+}

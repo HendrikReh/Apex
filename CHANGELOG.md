@@ -100,6 +100,8 @@ Saved careers from 0.1.0 still load.
 
 ### Fixed
 
+- Wardens and the Muster leave the practice drone in the lessons to you. They used to shoot one after the other, and the
+  crates filled your hold until the next lesson could not be finished.
 - Selling contraband to a guarded buyer no longer puts it on sale. The next bid still reflects the delivery.
 - Recover now also works when the damaged file is too large or not a regular file. It is set aside, not deleted.
 - `Apex.app` no longer contains the folder names and the account name of the Mac it was built on. The package script
